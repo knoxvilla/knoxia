@@ -16,6 +16,17 @@ window.addEventListener('DOMContentLoaded', () => {
     const crtCtx       = crtCanvas.getContext('2d');
 
     let appState = 'LOADING';
+    function getOSAmbienceVolume() {
+        try { return Number(localStorage.getItem('knoxia_setting_os_ambience') ?? '28') / 100; }
+        catch (error) { return 0.28; }
+    }
+    try {
+        window._knoxiaRecoveredSignal001 = localStorage.getItem('knoxia_recovered_signal_001') === '1';
+        window._knoxiaRecoveredFragment002 = localStorage.getItem('knoxia_recovered_night_wallpaper') === '1';
+    } catch (error) {
+        window._knoxiaRecoveredSignal001 = false;
+        window._knoxiaRecoveredFragment002 = false;
+    }
 
     // ---------------------------------------------------------------------
     // SCENE A - Intro: monitor sitting in space
@@ -39,8 +50,44 @@ window.addEventListener('DOMContentLoaded', () => {
     audioLoader.load('./shutdown.wav', b => { shutdownSound.setBuffer(b); shutdownSound.setVolume(0.6); });
     audioLoader.load('./ambience.wav', b => { ambientTrack.setBuffer(b); ambientTrack.setLoop(true); ambientTrack.setVolume(0); });
     const spaceAmbienceTrack = new THREE.Audio(listener);
-    audioLoader.load('./ambience-space.wav', b => { spaceAmbienceTrack.setBuffer(b); spaceAmbienceTrack.setLoop(true); spaceAmbienceTrack.setVolume(0); });
+    const timeSlipTrack = new THREE.Audio(listener);
+    const spaceLowpass = listener.context.createBiquadFilter();
+    spaceLowpass.type = 'lowpass';
+    spaceLowpass.frequency.value = 18000;
+    spaceAmbienceTrack.setFilter(spaceLowpass);
+    audioLoader.load('./ambience-space.wav', b => {
+        spaceAmbienceTrack.setBuffer(b); spaceAmbienceTrack.setLoop(true); spaceAmbienceTrack.setVolume(0);
+        const seconds = Math.min(18, b.duration);
+        const frames = Math.floor(seconds * b.sampleRate);
+        const reversed = listener.context.createBuffer(b.numberOfChannels, frames, b.sampleRate);
+        for (let channel = 0; channel < b.numberOfChannels; channel++) {
+            const source = b.getChannelData(channel);
+            const target = reversed.getChannelData(channel);
+            for (let i = 0; i < frames; i++) target[i] = source[frames - 1 - i];
+        }
+        timeSlipTrack.setBuffer(reversed);
+        timeSlipTrack.setLoop(true);
+        timeSlipTrack.setVolume(0);
+    });
     window._spaceAmbienceTrack = spaceAmbienceTrack;
+    window.addEventListener('knoxia:settings-changed', event => {
+        if (event.detail?.key !== 'space_ambience' || !spaceAmbienceTrack.isPlaying) return;
+        spaceAmbienceTrack.gain.gain.setTargetAtTime(Number(event.detail.value) / 100, spaceAmbienceTrack.context.currentTime, 0.08);
+    });
+
+    // Locally generated soft point sprite keeps the transition independent
+    // from third-party texture URLs.
+    const starSpriteCanvas = document.createElement('canvas');
+    starSpriteCanvas.width = starSpriteCanvas.height = 64;
+    const starSpriteCtx = starSpriteCanvas.getContext('2d');
+    const starSpriteGradient = starSpriteCtx.createRadialGradient(32, 32, 0, 32, 32, 31);
+    starSpriteGradient.addColorStop(0, 'rgba(255,255,255,1)');
+    starSpriteGradient.addColorStop(0.18, 'rgba(225,240,255,.95)');
+    starSpriteGradient.addColorStop(0.5, 'rgba(125,175,255,.28)');
+    starSpriteGradient.addColorStop(1, 'rgba(70,120,255,0)');
+    starSpriteCtx.fillStyle = starSpriteGradient;
+    starSpriteCtx.fillRect(0, 0, 64, 64);
+    const starSpriteTexture = new THREE.CanvasTexture(starSpriteCanvas);
 
     // ---------------------------------------------------------------------
     // SCENE A - Intro scene
@@ -70,7 +117,7 @@ window.addEventListener('DOMContentLoaded', () => {
             size: 1.4, transparent: true, opacity: 0,
             sizeAttenuation: true, depthWrite: false, vertexColors: true,
         });
-        mat.map = new THREE.TextureLoader().load('https://threejs.org/examples/textures/sprites/disc.png');
+        mat.map = starSpriteTexture;
         mat.alphaTest = 0.01;
         const v = [], c = [];
         for (let i = 0; i < COUNT; i++) {
@@ -189,7 +236,7 @@ window.addEventListener('DOMContentLoaded', () => {
             size: 1.4, transparent: true, opacity: 0,
             sizeAttenuation: true, depthWrite: false, color: 0xffffff,
         });
-        mat.map = new THREE.TextureLoader().load('https://threejs.org/examples/textures/sprites/disc.png');
+        mat.map = starSpriteTexture;
         mat.alphaTest = 0.01;
 
         const positions = [];
@@ -286,13 +333,13 @@ window.addEventListener('DOMContentLoaded', () => {
             vertexColors: true, depthWrite: false,
             blending: THREE.AdditiveBlending,
         });
-        mat.map = new THREE.TextureLoader().load('https://threejs.org/examples/textures/sprites/disc.png');
+        mat.map = starSpriteTexture;
         mat.alphaTest = 0.01;
 
         starFieldB = new THREE.Points(geo, mat);
         sceneB.add(starFieldB);
 
-        // Permanent lighting for sceneB (needed for space core and any 3D objects)
+        // Permanent lighting keeps the tunnel ready for future 3D signal elements.
         sceneB.add(new THREE.AmbientLight(0x334455, 1.2));
         sceneB.add(new THREE.DirectionalLight(0xffffff, 0.6));
     })();
@@ -315,21 +362,165 @@ window.addEventListener('DOMContentLoaded', () => {
         starFieldB.material.opacity = 0;
     }
 
-    // -- OS PREVIEW SCREEN - what we crash into ----------------------------
-    // A floating "monitor" showing the real desktop wallpaper, planted at
-    // the far end of the tunnel dead ahead of the camera. We fly straight
-    // at it, it grows into a glowing portal, then we punch through it into
-    // the actual OS - instead of just blacking out into a flat white flash.
+    // -- SIGNAL TARGET - what the transfer locks onto ----------------------
+    // The destination begins as an unstable video carrier and resolves into
+    // fragments of KnoxiaOS only when the tunnel achieves synchronization.
     let osScreenMesh, osScreenGlow;
     const OS_SCREEN_Z = -(TUNNEL_LENGTH * 0.92 + 70);
+    const signalTargetCanvas = document.createElement('canvas');
+    signalTargetCanvas.width = 512;
+    signalTargetCanvas.height = 320;
+    const signalTargetCtx = signalTargetCanvas.getContext('2d');
+    const signalDesktopCanvas = document.createElement('canvas');
+    signalDesktopCanvas.width = 512;
+    signalDesktopCanvas.height = 320;
+    const signalDesktopCtx = signalDesktopCanvas.getContext('2d');
+    const signalTargetImage = new Image();
+    let signalTargetProgress = 0;
+    let signalTargetSource = './wallpaper.jpg';
+    signalTargetImage.addEventListener('load', function() {
+        drawSignalTarget(performance.now(), signalTargetProgress);
+    });
+    signalTargetImage.src = signalTargetSource;
+    const signalTargetTexture = new THREE.CanvasTexture(signalTargetCanvas);
+    signalTargetTexture.colorSpace = THREE.SRGBColorSpace;
+
+    function getTransitionWallpaperSource() {
+        try {
+            const selected = localStorage.getItem('knoxiaos_wallpaper') || 'bliss';
+            const nightUnlocked = localStorage.getItem('knoxia_recovered_night_wallpaper') === '1';
+            return selected === 'night' && nightUnlocked ? './wallpaper_night.jpg' : './wallpaper.jpg';
+        } catch (error) {
+            return './wallpaper.jpg';
+        }
+    }
+
+    function syncSignalTargetWallpaper() {
+        const nextSource = getTransitionWallpaperSource();
+        if (nextSource === signalTargetSource) return;
+        signalTargetSource = nextSource;
+        signalTargetImage.src = nextSource;
+    }
+
+    function drawSignalTarget(now, progress) {
+        signalTargetProgress = progress;
+        const ctx = signalTargetCtx;
+        const desktopCtx = signalDesktopCtx;
+        const w = signalTargetCanvas.width;
+        const h = signalTargetCanvas.height;
+        const reduceMotion = reducedMotionEnabled();
+        ctx.fillStyle = '#00030b';
+        ctx.fillRect(0, 0, w, h);
+
+        if (signalTargetImage.complete && signalTargetImage.naturalWidth) {
+            desktopCtx.clearRect(0, 0, w, h);
+            desktopCtx.drawImage(signalTargetImage, 0, 0, w, h);
+            desktopCtx.fillStyle = 'rgba(7,25,62,.08)';
+            desktopCtx.fillRect(0, 0, w, h);
+
+            // Reconstruct the real desktop chrome inside the incoming carrier.
+            const chromeAlpha = THREE.MathUtils.clamp((progress - 0.48) / 0.38, 0, 1);
+            desktopCtx.save();
+            desktopCtx.globalAlpha = chromeAlpha;
+            const taskbarY = h - 29;
+            const taskbarGradient = desktopCtx.createLinearGradient(0, taskbarY, 0, h);
+            taskbarGradient.addColorStop(0, '#3a83e8');
+            taskbarGradient.addColorStop(0.18, '#1761cb');
+            taskbarGradient.addColorStop(1, '#0b3f9b');
+            desktopCtx.fillStyle = taskbarGradient;
+            desktopCtx.fillRect(0, taskbarY, w, 29);
+            const startGradient = desktopCtx.createLinearGradient(0, taskbarY, 0, h);
+            startGradient.addColorStop(0, '#67c35d');
+            startGradient.addColorStop(1, '#27842b');
+            desktopCtx.fillStyle = startGradient;
+            desktopCtx.fillRect(0, taskbarY, 82, 29);
+            desktopCtx.fillStyle = '#fff';
+            desktopCtx.font = 'italic bold 14px Tahoma';
+            desktopCtx.fillText('start', 29, taskbarY + 20);
+            desktopCtx.fillStyle = 'rgba(120,205,255,.32)';
+            desktopCtx.fillRect(w - 75, taskbarY, 75, 29);
+            desktopCtx.font = '10px Tahoma';
+            desktopCtx.fillStyle = '#fff';
+            const previewTime = new Date().toLocaleTimeString([], { hour:'numeric', minute:'2-digit' });
+            desktopCtx.fillText(previewTime, w - 62, taskbarY + 18);
+
+            const iconReveal = THREE.MathUtils.clamp((progress - 0.58) / 0.24, 0, 1);
+            desktopCtx.globalAlpha = chromeAlpha * iconReveal;
+            const desktopIcons = [
+                ['▤', 'My Computer'], ['▣', 'My Documents'], ['♫', 'My Music'],
+                ['▶', 'Knoxia Media Player'], ['e', 'Internet Explorer'], ['♻', 'Recycle Bin'],
+            ];
+            desktopIcons.forEach(function(icon, index) {
+                const column = Math.floor(index / 3);
+                const row = index % 3;
+                const x = 18 + column * 94;
+                const y = 18 + row * 86;
+                desktopCtx.fillStyle = index === 4 ? '#1b65c8' : index === 3 ? '#f17b22' : '#f5c645';
+                desktopCtx.fillRect(x + 7, y, 25, 25);
+                desktopCtx.fillStyle = '#fff';
+                desktopCtx.font = 'bold 15px Tahoma';
+                desktopCtx.fillText(icon[0], x + 13, y + 19);
+                desktopCtx.font = '9px Tahoma';
+                desktopCtx.shadowColor = '#000';
+                desktopCtx.shadowBlur = 3;
+                desktopCtx.fillText(icon[1], x, y + 39);
+                desktopCtx.shadowBlur = 0;
+            });
+            desktopCtx.restore();
+
+            // The carrier opens from a single horizontal raster band. Early
+            // frames remain broken into displaced slices; the image settles as
+            // synchronization approaches 100 percent.
+            const reconstruction = THREE.MathUtils.clamp((progress - 0.1) / 0.78, 0, 1);
+            const bandHeight = reduceMotion ? h : Math.max(2, h * reconstruction);
+            const bandTop = (h - bandHeight) * 0.5;
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, bandTop, w, bandHeight);
+            ctx.clip();
+            ctx.globalAlpha = THREE.MathUtils.clamp((progress - 0.08) / 0.48, 0, 0.94);
+            const slices = reduceMotion ? 1 : 24;
+            for (let i = 0; i < slices; i++) {
+                const sy = Math.floor(i * h / slices);
+                const sh = Math.ceil(h / slices) + 1;
+                const instability = reduceMotion ? 0 : Math.pow(1 - progress, 1.7) * 34;
+                const offset = Math.sin(now * 0.007 + i * 2.17) * instability;
+                ctx.drawImage(signalDesktopCanvas, 0, sy, w, sh, offset, sy, w, sh);
+            }
+            ctx.restore();
+        }
+
+        ctx.fillStyle = `rgba(15,65,160,${0.42 - progress * 0.3})`;
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = 'rgba(140,205,255,.12)';
+        for (let y = 0; y < h; y += 4) ctx.fillRect(0, y, w, 1);
+
+        const interference = reduceMotion ? 1 : Math.max(1, Math.round((1 - progress) * 10));
+        for (let i = 0; i < interference; i++) {
+            const y = Math.random() * h;
+            ctx.fillStyle = i % 3 ? 'rgba(125,190,255,.12)' : 'rgba(255,255,255,.16)';
+            ctx.fillRect(0, y, w, 1 + Math.random() * 5);
+        }
+
+        ctx.fillStyle = 'rgba(215,240,255,.94)';
+        ctx.font = 'bold 18px Courier New';
+        const targetLabel = progress < 0.34
+            ? 'INCOMING VIDEO CARRIER'
+            : progress < 0.58
+                ? 'DESKTOP BUFFER // FOUND'
+                : progress < 0.8
+                    ? 'MOUNTING RAMSEY_PROFILE'
+                    : 'KNOXIAOS // VIDEO LOCK';
+        ctx.fillText(targetLabel, 22, 34);
+        ctx.font = '13px Courier New';
+        ctx.fillText('RASTER ' + Math.round(progress * 100).toString().padStart(3, '0') + '%', 22, h - 46);
+        signalTargetTexture.needsUpdate = true;
+    }
 
     (function buildOSPreviewScreen() {
-        const screenTex = new THREE.TextureLoader().load('./wallpaper.jpg');
-        screenTex.colorSpace = THREE.SRGBColorSpace;
-
         const screenW = 130, screenH = screenW * 0.625; // 16:10, matches the desktop
         const screenMat = new THREE.MeshBasicMaterial({
-            map: screenTex, transparent: true, opacity: 0, toneMapped: false,
+            map: signalTargetTexture, transparent: true, opacity: 0, toneMapped: false,
         });
         osScreenMesh = new THREE.Mesh(new THREE.PlaneGeometry(screenW, screenH), screenMat);
         osScreenMesh.position.set(0, 0, OS_SCREEN_Z);
@@ -360,99 +551,284 @@ window.addEventListener('DOMContentLoaded', () => {
         osScreenMesh.material.opacity = 0;
         osScreenGlow.material.opacity = 0;
         osScreenMesh.rotation.set(0, 0, 0);
+        drawSignalTarget(0, 0);
     }
 
-    // -- SPACE CORE easter egg ---------------------------------------------
-    // 60% chance of appearing each run. Random position, visibly drifting.
-    let spaceCoreGroup = null;
-    let spaceCoreRAF   = null;
+    // UI layer that makes the star flight read as a CRT/video transfer rather
+    // than ordinary hyperspace. It deliberately stays sparse and half-legible.
+    const signalTransferLayer = document.createElement('div');
+    signalTransferLayer.id = 'signal-transfer-layer';
+    signalTransferLayer.style.cssText = [
+        'position:fixed','inset:0','z-index:350','display:none','opacity:0',
+        'pointer-events:none','overflow:hidden','font-family:"Courier New",monospace',
+        'color:rgba(190,225,255,.86)','text-shadow:0 0 9px rgba(70,145,255,.8)',
+        'background:repeating-linear-gradient(0deg,rgba(0,0,0,.13) 0,rgba(0,0,0,.13) 1px,transparent 1px,transparent 4px)',
+        'box-shadow:inset 0 0 110px rgba(0,0,12,.92),inset 18px 0 45px rgba(255,20,45,.05),inset -18px 0 45px rgba(25,90,255,.11)',
+    ].join(';');
+    signalTransferLayer.innerHTML = `
+        <canvas data-signal-trails style="position:absolute;inset:0;width:100%;height:100%;opacity:.72"></canvas>
+        <div data-signal-status style="position:absolute;left:24px;top:22px;font-size:11px;line-height:1.55;letter-spacing:.15em">INPUT CARRIER // CAPTURED</div>
+        <div data-signal-clock style="position:absolute;right:24px;top:22px;font-size:10px;letter-spacing:.16em;text-align:right;opacity:.72">TEMPORAL INDEX<br>UNRESOLVED</div>
+        <div data-signal-lock style="position:absolute;left:50%;top:50%;width:82px;height:52px;transform:translate(-50%,-50%);border:1px solid rgba(155,210,255,.36);box-shadow:0 0 22px rgba(80,140,255,.12)"></div>
+        <div data-signal-fragment style="position:absolute;left:24px;bottom:22px;font-size:10px;letter-spacing:.12em;opacity:.62">C:\\SIGNAL\\BUFFER_000</div>
+    `;
+    document.body.appendChild(signalTransferLayer);
+    const signalTrailCanvas = signalTransferLayer.querySelector('[data-signal-trails]');
+    const signalTrailCtx = signalTrailCanvas.getContext('2d');
+    const signalStatus = signalTransferLayer.querySelector('[data-signal-status]');
+    const signalClock = signalTransferLayer.querySelector('[data-signal-clock]');
+    const signalLock = signalTransferLayer.querySelector('[data-signal-lock]');
+    const signalFragment = signalTransferLayer.querySelector('[data-signal-fragment]');
+    let signalFragments = [];
+    let signalTransferStage = -1;
+    let signalTransferAudio = null;
+    let signalNoiseBuffer = null;
 
-    function buildSpaceCore() {
-        // 60% chance
-        if (Math.random() > 0.6) return;
-
-        const group = new THREE.Group();
-        spaceCoreGroup = group;
-
-        const bodyGeo = new THREE.SphereGeometry(4, 16, 12);
-        bodyGeo.scale(1, 1.1, 1);
-        const body = new THREE.Mesh(bodyGeo, new THREE.MeshStandardMaterial({ color:0xd0cfc8, roughness:0.55, metalness:0.4 }));
-        group.add(body);
-
-        const eyeRing = new THREE.Mesh(
-            new THREE.TorusGeometry(2.2, 0.35, 12, 32),
-            new THREE.MeshStandardMaterial({ color:0x888880, roughness:0.3, metalness:0.8 })
-        );
-        eyeRing.position.set(0, 0, 3.8);
-        group.add(eyeRing);
-
-        const iris = new THREE.Mesh(
-            new THREE.CircleGeometry(1.8, 32),
-            new THREE.MeshStandardMaterial({ color:0x001a33, roughness:0.1, metalness:0.2 })
-        );
-        iris.position.set(0, 0, 4.05);
-        group.add(iris);
-
-        const pupilMesh = new THREE.Mesh(
-            new THREE.CircleGeometry(0.7, 24),
-            new THREE.MeshStandardMaterial({ color:0x44aaff, emissive:0x2266ff, emissiveIntensity:2.5, roughness:0, metalness:0 })
-        );
-        pupilMesh.position.set(0, 0, 4.1);
-        group.add(pupilMesh);
-
-        const slatGeo = new THREE.BoxGeometry(8.2, 0.25, 0.25);
-        const slatMat = new THREE.MeshStandardMaterial({ color:0xaaa89a, roughness:0.6, metalness:0.5 });
-        [-1.8, 0, 1.8].forEach(y => {
-            const s = new THREE.Mesh(slatGeo, slatMat);
-            s.position.set(0, y, 0);
-            group.add(s);
-        });
-
-        const eyeLight = new THREE.PointLight(0x3388ff, 1.2, 30);
-        eyeLight.position.set(0, 0, 6);
-        group.add(eyeLight);
-
-        // Random position: somewhere between 20%-50% depth, offset to one side
-        const side    = Math.random() < 0.5 ? 1 : -1;
-        const xOffset = (60 + Math.random() * 60) * side;
-        const yOffset = (Math.random() - 0.5) * 80;
-        const zDepth  = -(TUNNEL_LENGTH * (0.2 + Math.random() * 0.3));
-        group.position.set(xOffset, yOffset, zDepth);
-        group.rotation.y = -0.6 * side;
-        group.rotation.z = (Math.random() - 0.5) * 0.4;
-
-        sceneB.add(group);
-
-        // Gentle drift velocity - moves slowly through space
-        const drift = new THREE.Vector3(
-            (Math.random() - 0.5) * 0.015,
-            (Math.random() - 0.5) * 0.01,
-            (Math.random() - 0.5) * 0.008
-        );
-
-        let angle = 0;
-        function animateCore() {
-            spaceCoreRAF = requestAnimationFrame(animateCore);
-            if (appState === 'OS_ACTIVE' || appState === 'LOADING') return;
-
-            // Drift through space
-            group.position.add(drift);
-
-            // Tumble
-            angle += 0.004;
-            group.rotation.y += 0.003;
-            group.rotation.x = Math.sin(angle * 0.7) * 0.15;
-
-            // Pupil wander
-            pupilMesh.position.x = Math.sin(angle * 1.3) * 0.25;
-            pupilMesh.position.y = Math.cos(angle * 0.9) * 0.2;
+    function startSignalTransferAudio() {
+        stopSignalTransferAudio(true);
+        const ctx = listener.context;
+        if (ctx.state === 'suspended') ctx.resume();
+        const master = ctx.createGain();
+        const filter = ctx.createBiquadFilter();
+        const noiseFilter = ctx.createBiquadFilter();
+        const noiseGain = ctx.createGain();
+        const low = ctx.createOscillator();
+        const carrier = ctx.createOscillator();
+        const noise = ctx.createBufferSource();
+        const start = ctx.currentTime;
+        master.gain.setValueAtTime(0.0001, start);
+        master.gain.exponentialRampToValueAtTime(0.055, start + 0.18);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(420, start);
+        filter.frequency.exponentialRampToValueAtTime(6200, start + 2.4);
+        low.type = 'sine';
+        low.frequency.setValueAtTime(38, start);
+        low.frequency.exponentialRampToValueAtTime(74, start + 2.4);
+        carrier.type = 'triangle';
+        carrier.frequency.setValueAtTime(190, start);
+        carrier.frequency.exponentialRampToValueAtTime(980, start + 2.4);
+        if (!signalNoiseBuffer || signalNoiseBuffer.sampleRate !== ctx.sampleRate) {
+            signalNoiseBuffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+            const samples = signalNoiseBuffer.getChannelData(0);
+            for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
         }
-        animateCore();
+        noise.buffer = signalNoiseBuffer;
+        noise.loop = true;
+        noiseFilter.type = 'bandpass';
+        noiseFilter.Q.value = 0.65;
+        noiseFilter.frequency.setValueAtTime(680, start);
+        noiseFilter.frequency.exponentialRampToValueAtTime(4100, start + 2.4);
+        noiseGain.gain.setValueAtTime(0.035, start);
+        noiseGain.gain.linearRampToValueAtTime(0.16, start + 2.1);
+        low.connect(filter);
+        carrier.connect(filter);
+        filter.connect(master);
+        noise.connect(noiseFilter);
+        noiseFilter.connect(noiseGain);
+        noiseGain.connect(master);
+        master.connect(ctx.destination);
+        low.start(start);
+        carrier.start(start);
+        noise.start(start);
+        signalTransferAudio = { master, oscillators:[low, carrier,noise] };
     }
 
-    function destroySpaceCore() {
-        if (spaceCoreRAF) { cancelAnimationFrame(spaceCoreRAF); spaceCoreRAF = null; }
-        if (spaceCoreGroup) { sceneB.remove(spaceCoreGroup); spaceCoreGroup = null; }
+    function startSignalTerminationAudio() {
+        stopSignalTransferAudio(true);
+        const ctx = listener.context;
+        if (ctx.state === 'suspended') ctx.resume();
+        const master = ctx.createGain();
+        const filter = ctx.createBiquadFilter();
+        const low = ctx.createOscillator();
+        const carrier = ctx.createOscillator();
+        const start = ctx.currentTime;
+        master.gain.setValueAtTime(0.045, start);
+        master.gain.exponentialRampToValueAtTime(0.0001, start + 4.1);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(5600, start);
+        filter.frequency.exponentialRampToValueAtTime(260, start + 4.1);
+        low.type = 'sine';
+        low.frequency.setValueAtTime(76, start);
+        low.frequency.exponentialRampToValueAtTime(34, start + 4.1);
+        carrier.type = 'triangle';
+        carrier.frequency.setValueAtTime(920, start);
+        carrier.frequency.exponentialRampToValueAtTime(145, start + 4.1);
+        low.connect(filter);
+        carrier.connect(filter);
+        filter.connect(master);
+        master.connect(ctx.destination);
+        low.start(start);
+        carrier.start(start);
+        signalTransferAudio = { master, oscillators:[low, carrier] };
+    }
+
+    function stopSignalTransferAudio(immediate = false) {
+        if (!signalTransferAudio) return;
+        const ctx = listener.context;
+        const end = ctx.currentTime + (immediate ? 0.01 : 0.22);
+        signalTransferAudio.master.gain.cancelScheduledValues(ctx.currentTime);
+        signalTransferAudio.master.gain.setValueAtTime(Math.max(0.0001, signalTransferAudio.master.gain.value), ctx.currentTime);
+        signalTransferAudio.master.gain.exponentialRampToValueAtTime(0.0001, end);
+        signalTransferAudio.oscillators.forEach(oscillator => oscillator.stop(end + 0.02));
+        signalTransferAudio = null;
+    }
+
+    function beginSignalTransfer() {
+        signalTransferStage = -1;
+        syncSignalTargetWallpaper();
+        signalFragments = [
+            'C:\\DOCUMENTS AND SETTINGS\\RAMSEY\\MY MUSIC',
+            window._knoxiaRecoveredSignal001
+                ? 'RECOVERED_SIGNAL_001 // INDEXED'
+                : 'ARCHIVE RELAY // CARRIER UNRESOLVED',
+            window._knoxiaRecoveredFragment002
+                ? 'DISPLAY_BUFFER_002 // RESTORED'
+                : 'DISPLAY BUFFER // SECTOR UNKNOWN',
+            'KNOXIAOS BUILD 2025 // INCOMING',
+            'VIDEO CLOCK // OUT OF RANGE',
+        ];
+        signalTransferLayer.style.display = 'block';
+        signalTransferLayer.style.opacity = '0';
+        signalTransferLayer.style.filter = '';
+        startSignalTransferAudio();
+        if (spaceAmbienceTrack.isPlaying) {
+            gsap.killTweensOf(spaceAmbienceTrack.gain.gain);
+            gsap.to(spaceAmbienceTrack.gain.gain, {
+                value:0, duration:0.65, ease:'power2.in',
+                onComplete:function() { if (spaceAmbienceTrack.isPlaying) spaceAmbienceTrack.stop(); },
+            });
+        }
+    }
+
+    function beginSignalTermination() {
+        signalTransferStage = -1;
+        syncSignalTargetWallpaper();
+        signalFragments = [
+            'KNOXIAOS // SESSION CLOSED',
+            'C:\\SIGNAL\\OUTPUT BUFFER FLUSHED',
+            'VIDEO CLOCK // RELEASED',
+            'ARCHIVE LINK // DISCONNECTED',
+            'RETURNING TO EXTERNAL SOURCE',
+        ];
+        signalTransferLayer.style.display = 'block';
+        signalTransferLayer.style.opacity = '0.7';
+        signalTransferLayer.style.filter = '';
+        startSignalTerminationAudio();
+    }
+
+    function drawSignalTrails(progress, now, reduceMotion, direction = 1) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const width = Math.round(window.innerWidth * dpr);
+        const height = Math.round(window.innerHeight * dpr);
+        if (signalTrailCanvas.width !== width || signalTrailCanvas.height !== height) {
+            signalTrailCanvas.width = width;
+            signalTrailCanvas.height = height;
+        }
+        const ctx = signalTrailCtx;
+        ctx.clearRect(0, 0, width, height);
+        if (progress < 0.08) return;
+        const cx = width * 0.5;
+        const cy = height * 0.5;
+        const maxRadius = Math.hypot(width, height) * 0.58;
+        const count = reduceMotion ? 12 : 30;
+        const speed = reduceMotion ? 0.00003 : 0.00018 + progress * 0.00034;
+        const targetClarity = 1 - THREE.MathUtils.clamp((progress - 0.72) / 0.28, 0, 0.72);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < count; i++) {
+            const angle = i * 2.399963 + Math.sin(i * 4.1) * 0.12;
+            const rawPhase = i / count + now * speed * direction * (0.45 + (i % 7) * 0.08);
+            const phase = ((rawPhase % 1) + 1) % 1;
+            const radius = Math.pow(phase, 1.7) * maxRadius;
+            const length = (9 + progress * progress * (reduceMotion ? 20 : 112)) * (0.55 + phase);
+            const cos = Math.cos(angle);
+            const sin = Math.sin(angle);
+            const x1 = cx + cos * radius;
+            const y1 = cy + sin * radius;
+            const x2 = cx + cos * (radius + length);
+            const y2 = cy + sin * (radius + length);
+            const alpha = (0.035 + phase * 0.15) * progress * targetClarity;
+            ctx.strokeStyle = i % 6 === 0
+                ? `rgba(255,80,115,${alpha * 0.55})`
+                : `rgba(145,205,255,${alpha})`;
+            ctx.lineWidth = Math.max(1, dpr * (0.5 + phase));
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+
+            // Phosphor/data cells increasingly replace the ordinary star
+            // streaks. They read like the carrier is becoming a video raster.
+            if (!reduceMotion && i % 3 === 0 && progress > 0.24) {
+                const cellSize = 1 + phase * 2.4;
+                ctx.fillStyle = `rgba(165,220,255,${alpha * 1.45})`;
+                ctx.fillRect(x2 - cellSize * 0.5, y2 - cellSize * 0.5, cellSize * 2.2, cellSize);
+            }
+        }
+        if (!reduceMotion && progress > 0.38) {
+            ctx.font = `${Math.max(8, Math.round(dpr * 7))}px Courier New`;
+            ctx.fillStyle = `rgba(150,210,255,${0.09 * progress * targetClarity})`;
+            const fragments = ['4B 4E 4F 58', 'RAMSEY_PROFILE', 'MY MUSIC', 'NTFS // OK'];
+            fragments.forEach(function(fragment, index) {
+                const y = height * (0.2 + index * 0.17) + Math.sin(now * 0.001 + index) * 12;
+                const x = index % 2 ? width * 0.72 : width * 0.08;
+                ctx.fillText(fragment, x, y);
+            });
+        }
+        ctx.restore();
+    }
+
+    function updateSignalTransfer(progress, now) {
+        const reduceMotion = reducedMotionEnabled();
+        const stage = progress < 0.28 ? 0 : progress < 0.55 ? 1 : progress < 0.78 ? 2 : 3;
+        if (stage !== signalTransferStage) {
+            signalTransferStage = stage;
+            signalStatus.textContent = [
+                'INPUT CARRIER // CAPTURED',
+                'PHOSPHOR STREAM // DECODING',
+                'RAMSEY_PROFILE // MOUNTING',
+                'KNOXIAOS // SYNCHRONIZATION LOCK',
+            ][stage];
+        }
+        signalTransferLayer.style.opacity = String(Math.min(reduceMotion ? 0.34 : 0.72, 0.12 + progress * 0.66));
+        signalTransferLayer.style.filter = reduceMotion ? '' : `hue-rotate(${Math.sin(now * 0.006) * (1 - progress) * 5}deg)`;
+        signalClock.innerHTML = progress > 0.72 ? 'TEMPORAL INDEX<br>LOCKED' : 'TEMPORAL INDEX<br>' + Math.round(progress * 100).toString().padStart(3, '0') + '.--';
+        signalLock.style.transform = `translate(-50%,-50%) scale(${1 + (1 - progress) * (reduceMotion ? 0.05 : 0.22)})`;
+        signalLock.style.opacity = String(0.3 + progress * 0.7);
+        signalFragment.textContent = signalFragments[Math.floor(now / 190) % signalFragments.length];
+        drawSignalTrails(progress, now, reduceMotion);
+        drawSignalTarget(now, progress);
+    }
+
+    function updateSignalTermination(progress, now) {
+        const reduceMotion = reducedMotionEnabled();
+        const remaining = 1 - progress;
+        const stage = progress < 0.24 ? 0 : progress < 0.62 ? 1 : 2;
+        if (stage !== signalTransferStage) {
+            signalTransferStage = stage;
+            signalStatus.textContent = [
+                'KNOXIAOS // TERMINATING CARRIER',
+                'VIDEO CLOCK // SIGNAL RELEASED',
+                'EXTERNAL SOURCE // REACQUIRED',
+            ][stage];
+        }
+        signalTransferLayer.style.opacity = String(Math.min(reduceMotion ? 0.3 : 0.7, 0.08 + remaining * 0.62));
+        signalClock.innerHTML = progress < 0.64
+            ? 'LINK INTEGRITY<br>' + Math.round(remaining * 100).toString().padStart(3, '0') + '%'
+            : 'LINK INTEGRITY<br>TERMINATED';
+        signalLock.style.transform = `translate(-50%,-50%) scale(${0.8 + remaining * 0.2})`;
+        signalLock.style.opacity = String(0.18 + remaining * 0.72);
+        signalFragment.textContent = signalFragments[Math.floor(now / 210) % signalFragments.length];
+        drawSignalTrails(Math.max(0.06, remaining), now, reduceMotion, -1);
+    }
+
+    function endSignalTransfer() {
+        stopSignalTransferAudio();
+        gsap.to(signalTransferLayer, {
+            opacity:0, duration:0.55, ease:'power2.out',
+            onComplete:function() { signalTransferLayer.style.display = 'none'; },
+        });
+        renderer.domElement.style.filter = '';
     }
 
     // -- Which scene are we rendering --------------------------------------
@@ -510,8 +886,6 @@ window.addEventListener('DOMContentLoaded', () => {
         // -- Step 2: Camera zooms toward monitor, then enters star scene ---
         function startZoom() {
             resetOSPreviewScreen();
-            destroySpaceCore();
-            buildSpaceCore();
 
             let sceneSwapped = false;
             gsap.to(cameraA.position, {
@@ -534,6 +908,9 @@ window.addEventListener('DOMContentLoaded', () => {
     previewOffscreen.width    = 512;
     previewOffscreen.height   = 384;
     const previewOffscreenCtx = previewOffscreen.getContext('2d');
+    const previewPixelBuffer  = new Uint8Array(512 * 384 * 4);
+    const previewImageData    = new ImageData(512, 384);
+    let lastPreviewFrame      = 0;
     window._previewAlpha      = 0;
     window._previewLive       = false;
     infoBtn.addEventListener('click',   () => infoModal.classList.remove('modal-hidden'));
@@ -700,6 +1077,21 @@ window.addEventListener('DOMContentLoaded', () => {
     // =========================================================
     let flightActive = false;
     const flightKeys = { w:false, a:false, s:false, d:false, q:false, e:false, shift:false };
+    const flightForward = new THREE.Vector3();
+    const flightRight = new THREE.Vector3();
+    const flightUp = new THREE.Vector3(0, 1, 0);
+
+    function clearFlightKeys() {
+        Object.keys(flightKeys).forEach(function(key) { flightKeys[key] = false; });
+    }
+
+    function reducedMotionEnabled() {
+        try {
+            return localStorage.getItem('knoxia_setting_reduce_motion') === '1';
+        } catch (error) {
+            return false;
+        }
+    }
     const flightSpeed     = 200;
     const flightSpeedBoost = 600;
     const flightEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -718,7 +1110,10 @@ window.addEventListener('DOMContentLoaded', () => {
                 if (!sat.isPlaying) sat.play();
                 sat.gain.gain.cancelScheduledValues(ctx.currentTime);
                 sat.gain.gain.setValueAtTime(0, ctx.currentTime);
-                sat.gain.gain.linearRampToValueAtTime(0.18, ctx.currentTime + 6);
+                let spaceVolume = 0.18;
+                try { spaceVolume = Number(localStorage.getItem('knoxia_setting_space_ambience') ?? '18') / 100; }
+                catch (error) {}
+                sat.gain.gain.linearRampToValueAtTime(spaceVolume, ctx.currentTime + 6);
             };
             if (ctx.state === 'suspended') {
                 ctx.resume().then(startAmbience);
@@ -741,20 +1136,27 @@ window.addEventListener('DOMContentLoaded', () => {
         setTimeout(function() {
             // Set flight euler from current camera orientation so no snap
             flightEuler.setFromQuaternion(cameraA.quaternion, 'YXZ');
+            beginSignalFieldSession();
             flightActive = true;
             clearScreenCanvas();
             showFlightHUD(true);
+            startRelaySignal();
+            startGhostSignal();
             canvas.requestPointerLock();
         }, 1800);
     }
 
     function stopUndock() {
         flightActive = false;
+        clearFlightKeys();
         appState     = 'INTRO';
         mouseLocked  = false;
         terminalOpen = false;
         window._terminalOpen = false;
         showFlightHUD(false);
+        stopRelaySignal();
+        stopGhostSignal();
+        endSignalFieldSession();
         if (document.pointerLockElement) document.exitPointerLock();
 
         // Fade out space ambience
@@ -794,9 +1196,14 @@ window.addEventListener('DOMContentLoaded', () => {
     });
     document.addEventListener('mousemove', function(e) {
         if (!mouseLocked || !flightActive) return;
-        var sens = 0.0018;
+        let sens = 0.0018;
+        let invertLook = false;
+        try {
+            sens = Number(localStorage.getItem('knoxia_setting_mouse_sensitivity') ?? '18') / 10000;
+            invertLook = localStorage.getItem('knoxia_setting_invert_look') === '1';
+        } catch (error) {}
         flightEuler.y -= e.movementX * sens;
-        flightEuler.x -= e.movementY * sens;
+        flightEuler.x += e.movementY * sens * (invertLook ? 1 : -1);
         flightEuler.x = Math.max(-Math.PI/2+0.05, Math.min(Math.PI/2-0.05, flightEuler.x));
         cameraA.quaternion.setFromEuler(flightEuler);
     });
@@ -813,9 +1220,865 @@ window.addEventListener('DOMContentLoaded', () => {
         if (k in flightKeys) flightKeys[k] = false;
         if (e.key === 'Shift') flightKeys.shift = false;
     });
+    window.addEventListener('blur', clearFlightKeys);
+    document.addEventListener('visibilitychange', function() {
+        if (document.hidden) clearFlightKeys();
+    });
     canvas.addEventListener('click', function() {
         if (flightActive && !mouseLocked) canvas.requestPointerLock();
     });
+
+    // =========================================================
+    // KNOX-01 ARCHIVE RELAY
+    // The first discovery in the redesigned UNDOCK signal field.
+    // =========================================================
+    // It lives behind the initial camera, already present in the world. The
+    // visitor has to turn away from the monitor and deliberately seek it out.
+    const RELAY_POS = new THREE.Vector3(1050, 420, 1100);
+    const relayGroup = new THREE.Group();
+    relayGroup.position.copy(RELAY_POS);
+    relayGroup.rotation.set(0.18, -0.45, -0.08);
+    sceneA.add(relayGroup);
+
+    const relayMetal = new THREE.MeshStandardMaterial({
+        color: 0x31343a, roughness: 0.48, metalness: 0.82,
+    });
+    const relayDark = new THREE.MeshStandardMaterial({
+        color: 0x090b0f, roughness: 0.7, metalness: 0.55,
+    });
+    const relayPlastic = new THREE.MeshStandardMaterial({
+        color: 0xb8b09b, roughness: 0.78, metalness: 0.08,
+    });
+    const relayOxide = new THREE.MeshStandardMaterial({
+        color: 0x49362d, roughness: 0.88, metalness: 0.28,
+    });
+
+    // A repurposed terminal forms the center of the relay. It should feel as
+    // though somebody launched a private computer shrine, not factory hardware.
+    const relayBody = new THREE.Mesh(new THREE.BoxGeometry(38, 82, 30), relayPlastic);
+    relayBody.position.y = -4;
+    relayGroup.add(relayBody);
+
+    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(46, 28, 38), relayDark);
+    lowerBody.position.set(3, -55, 1);
+    lowerBody.rotation.z = -0.07;
+    relayGroup.add(lowerBody);
+
+    const ventMat = new THREE.MeshBasicMaterial({ color: 0x202226 });
+    for (let i = 0; i < 7; i++) {
+        const vent = new THREE.Mesh(new THREE.BoxGeometry(22, 1.4, 1), ventMat);
+        vent.position.set(0, 3 - i * 5, -15.6);
+        relayGroup.add(vent);
+    }
+
+    // Exposed cage: deliberately uneven and more architectural than a satellite.
+    const cage = new THREE.Group();
+    relayGroup.add(cage);
+    [[-31,-22], [31,-22], [-31,22], [31,22]].forEach(function(corner, index) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(3.2, 132 - index * 3, 3.2), relayMetal);
+        rail.position.set(corner[0], -5 + index * 1.5, corner[1]);
+        rail.rotation.z = (index - 1.5) * 0.012;
+        cage.add(rail);
+    });
+    [-68, 57].forEach(function(y, index) {
+        const width = index ? 69 : 62;
+        const topBar = new THREE.Mesh(new THREE.BoxGeometry(width, 3.2, 3.2), relayMetal);
+        topBar.position.set(index ? 2 : -2, y, -22);
+        cage.add(topBar);
+        const sideBar = topBar.clone();
+        sideBar.position.z = 22;
+        cage.add(sideBar);
+    });
+
+    // Live CRT signal face.
+    const signalCanvas = document.createElement('canvas');
+    signalCanvas.width = 256;
+    signalCanvas.height = 256;
+    const signalCtx = signalCanvas.getContext('2d');
+    const signalScreenTexture = new THREE.CanvasTexture(signalCanvas);
+    signalScreenTexture.colorSpace = THREE.SRGBColorSpace;
+    const screenBezel = new THREE.Mesh(new THREE.BoxGeometry(32, 29, 5), relayDark);
+    screenBezel.position.set(0, 19, -17);
+    relayGroup.add(screenBezel);
+    const signalScreen = new THREE.Mesh(
+        new THREE.PlaneGeometry(26, 22),
+        new THREE.MeshBasicMaterial({ map: signalScreenTexture, color: 0xb8ffe2 })
+    );
+    signalScreen.position.set(0, 19, -19.6);
+    signalScreen.rotation.y = Math.PI;
+    relayGroup.add(signalScreen);
+
+    // Three mismatched gyroscope aerials give the object a recognizable profile.
+    const relayRings = [];
+    const ringRig = new THREE.Group();
+    ringRig.position.set(-5, 83, 0);
+    relayGroup.add(ringRig);
+    [
+        { radius: 34, tube: 1.2, color: 0x8d9299, x: 0.35, y: 0.0 },
+        { radius: 27, tube: 0.8, color: 0x625c54, x: 1.1, y: 0.45 },
+        { radius: 19, tube: 0.7, color: 0xd0c6ae, x: 0.7, y: -0.7 },
+    ].forEach(function(spec) {
+        const ring = new THREE.Mesh(
+            new THREE.TorusGeometry(spec.radius, spec.tube, 10, 72),
+            new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.5, metalness: 0.8 })
+        );
+        ring.rotation.set(spec.x, spec.y, 0);
+        ringRig.add(ring);
+        relayRings.push(ring);
+    });
+    const ringCore = new THREE.Mesh(new THREE.SphereGeometry(6, 16, 16), relayDark);
+    ringRig.add(ringCore);
+
+    // Asymmetric radio hardware and a bent long-range mast.
+    const sideBoom = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.8, 75, 8), relayMetal);
+    sideBoom.rotation.z = Math.PI / 2 - 0.12;
+    sideBoom.position.set(60, -20, 5);
+    relayGroup.add(sideBoom);
+    const transmitter = new THREE.Mesh(new THREE.CylinderGeometry(12, 9, 30, 10), relayOxide);
+    transmitter.rotation.z = Math.PI / 2;
+    transmitter.position.set(99, -11, 5);
+    relayGroup.add(transmitter);
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.8, 105, 8), relayMetal);
+    mast.position.set(-28, 83, 4);
+    mast.rotation.z = -0.2;
+    relayGroup.add(mast);
+    const mastTip = new THREE.Mesh(new THREE.ConeGeometry(3, 12, 8), relayMetal);
+    mastTip.position.set(-39, 136, 4);
+    mastTip.rotation.z = -0.2;
+    relayGroup.add(mastTip);
+
+    // Loose data cables make the structure feel repaired and inhabited once.
+    [
+        [new THREE.Vector3(-17,-35,-17), new THREE.Vector3(-45,-70,-30), new THREE.Vector3(-22,-112,-8)],
+        [new THREE.Vector3(16,-20,17), new THREE.Vector3(55,-62,32), new THREE.Vector3(35,-105,12)],
+        [new THREE.Vector3(20,25,16), new THREE.Vector3(60,8,28), new THREE.Vector3(93,-7,10)],
+    ].forEach(function(points, index) {
+        const curve = new THREE.CatmullRomCurve3(points);
+        const cable = new THREE.Mesh(
+            new THREE.TubeGeometry(curve, 24, index === 2 ? 1.3 : 0.9, 6, false),
+            new THREE.MeshStandardMaterial({ color: index === 1 ? 0x64261f : 0x111216, roughness: 0.9 })
+        );
+        relayGroup.add(cable);
+    });
+
+    const labelCanvas = document.createElement('canvas');
+    labelCanvas.width = 512;
+    labelCanvas.height = 128;
+    const labelCtx = labelCanvas.getContext('2d');
+    labelCtx.fillStyle = '#b8b09b';
+    labelCtx.fillRect(0, 0, 512, 128);
+    labelCtx.fillStyle = '#16191d';
+    labelCtx.font = 'bold 58px Courier New';
+    labelCtx.textAlign = 'center';
+    labelCtx.textBaseline = 'middle';
+    labelCtx.fillText('KNOX-01', 256, 64);
+    const label = new THREE.Mesh(
+        new THREE.PlaneGeometry(30, 7.5),
+        new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(labelCanvas) })
+    );
+    label.position.set(0, -22, -15.7);
+    label.rotation.y = Math.PI;
+    relayGroup.add(label);
+
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff382b });
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(2.4, 16, 16), beaconMat);
+    beacon.position.set(102, 5, 5);
+    relayGroup.add(beacon);
+    const beaconLight = new THREE.PointLight(0xff2018, 0, 180);
+    beaconLight.position.copy(beacon.position);
+    relayGroup.add(beaconLight);
+
+    const relayLight = new THREE.PointLight(0x9ac7ff, 0.9, 240);
+    relayLight.position.set(0, 24, -45);
+    relayGroup.add(relayLight);
+
+    // Low-volume filtered noise becomes a spatial navigation cue.
+    const relaySignal = new THREE.PositionalAudio(listener);
+    const signalSeconds = 2;
+    const signalBuffer = listener.context.createBuffer(
+        1,
+        listener.context.sampleRate * signalSeconds,
+        listener.context.sampleRate
+    );
+    const signalData = signalBuffer.getChannelData(0);
+    for (let i = 0; i < signalData.length; i++) {
+        const pulse = 0.35 + 0.65 * Math.pow(Math.sin((i / signalData.length) * Math.PI * 8), 8);
+        signalData[i] = (Math.random() * 2 - 1) * pulse;
+    }
+    relaySignal.setBuffer(signalBuffer);
+    relaySignal.setLoop(true);
+    relaySignal.setRefDistance(85);
+    relaySignal.setMaxDistance(2400);
+    relaySignal.setRolloffFactor(1.1);
+    relaySignal.setVolume(0.055);
+    const signalFilter = listener.context.createBiquadFilter();
+    signalFilter.type = 'bandpass';
+    signalFilter.frequency.value = 1450;
+    signalFilter.Q.value = 1.5;
+    relaySignal.setFilter(signalFilter);
+    relayGroup.add(relaySignal);
+
+    const relayHUD = document.createElement('div');
+    relayHUD.id = 'relay-signal-hud';
+    relayHUD.style.cssText = [
+        'position:fixed', 'top:22px', 'left:22px', 'z-index:510',
+        'color:rgba(170,220,195,0.82)', 'font-family:"Courier New",monospace',
+        'font-size:11px', 'line-height:1.55', 'letter-spacing:0.12em',
+        'text-shadow:0 0 8px rgba(80,255,170,0.35)',
+        'opacity:0', 'transition:opacity 0.45s', 'pointer-events:none',
+    ].join(';');
+    document.body.appendChild(relayHUD);
+
+    const relayPrompt = document.createElement('div');
+    relayPrompt.id = 'relay-tune-prompt';
+    relayPrompt.style.cssText = [
+        'position:fixed', 'left:50%', 'bottom:76px', 'transform:translateX(-50%)',
+        'z-index:520', 'padding:8px 13px', 'border:1px solid rgba(170,220,195,0.35)',
+        'background:rgba(0,8,10,0.72)', 'color:rgba(205,245,225,0.92)',
+        'font-family:"Courier New",monospace', 'font-size:11px', 'letter-spacing:0.14em',
+        'opacity:0', 'transition:opacity 0.25s', 'pointer-events:none',
+    ].join(';');
+    relayPrompt.textContent = 'F — TUNE CARRIER';
+    document.body.appendChild(relayPrompt);
+
+    const transmission = document.createElement('div');
+    transmission.id = 'relay-transmission';
+    transmission.style.cssText = [
+        'position:fixed', 'inset:0', 'z-index:700', 'display:flex',
+        'align-items:center', 'justify-content:center', 'pointer-events:none',
+        'opacity:0', 'transition:opacity 0.35s',
+        'background:radial-gradient(circle,rgba(0,16,18,0.16),rgba(0,0,0,0.5))',
+    ].join(';');
+    const transmissionText = document.createElement('div');
+    transmissionText.style.cssText = [
+        'min-width:300px', 'padding:24px 30px', 'border:1px solid rgba(145,230,195,0.45)',
+        'background:rgba(0,7,9,0.9)', 'color:#b9ead4',
+        'font-family:"Courier New",monospace', 'font-size:12px', 'line-height:1.8',
+        'letter-spacing:0.11em', 'text-shadow:0 0 10px rgba(80,255,170,0.28)',
+        'box-shadow:0 0 45px rgba(0,0,0,0.8)',
+    ].join(';');
+    transmissionText.innerHTML = 'KNOX-01 // ARCHIVE RELAY<br><br>CARRIER LOCKED<br>TRANSMISSION 001 RECOVERED<br><br><span style="opacity:.55">DATA PACKET SAVED<br>DESTINATION: KNOXIAOS</span>';
+    transmission.appendChild(transmissionText);
+    document.body.appendChild(transmission);
+
+    let relayTuned = false;
+    let transmissionTimer = null;
+    let lastRelayScreenDraw = 0;
+    let relayArchiveAudioState = null;
+    const relayDirection = new THREE.Vector3();
+    const relayForward = new THREE.Vector3();
+
+    function syncRelayArchiveAudio() {
+        const archived = !!window._knoxiaRecoveredSignal001;
+        if (relayArchiveAudioState === archived) return;
+        relayArchiveAudioState = archived;
+        relaySignal.setVolume(archived ? 0.012 : 0.055);
+    }
+
+    function startRelaySignal() {
+        syncRelayArchiveAudio();
+        if (relaySignal.buffer && !relaySignal.isPlaying) relaySignal.play();
+    }
+
+    function stopRelaySignal() {
+        if (relaySignal.isPlaying) relaySignal.stop();
+        relayHUD.style.opacity = '0';
+        relayPrompt.style.opacity = '0';
+        transmission.style.opacity = '0';
+        clearTimeout(transmissionTimer);
+        relayTuned = false;
+    }
+
+    function playRelayIdent() {
+        const ctx = listener.context;
+        const start = ctx.currentTime;
+        [392, 523.25, 659.25].forEach(function(freq, index) {
+            const oscillator = ctx.createOscillator();
+            const gain = ctx.createGain();
+            oscillator.type = 'sine';
+            oscillator.frequency.value = freq;
+            gain.gain.setValueAtTime(0.0001, start + index * 0.18);
+            gain.gain.exponentialRampToValueAtTime(0.09, start + index * 0.18 + 0.025);
+            gain.gain.exponentialRampToValueAtTime(0.0001, start + index * 0.18 + 0.22);
+            oscillator.connect(gain);
+            gain.connect(ctx.destination);
+            oscillator.start(start + index * 0.18);
+            oscillator.stop(start + index * 0.18 + 0.24);
+        });
+    }
+
+    function tuneRelay() {
+        if (relayTuned) return;
+        relayTuned = true;
+        const alreadyRecovered = !!window._knoxiaRecoveredSignal001;
+        if (!alreadyRecovered) {
+            window._knoxiaRecoveredSignal001 = true;
+            try { localStorage.setItem('knoxia_recovered_signal_001', '1'); }
+            catch (error) {}
+            window.dispatchEvent(new CustomEvent('knoxia:signal-recovered', {
+                detail: { id: 'SIGNAL_001', source: 'KNOX-01' },
+            }));
+        }
+        syncRelayArchiveAudio();
+        transmissionText.innerHTML = alreadyRecovered
+            ? 'KNOX-01 // ARCHIVE RELAY<br><br>ARCHIVE STATUS: TRANSFERRED<br>TRANSMISSION 001 AVAILABLE<br><br><span style="opacity:.55">SECONDARY DISPLAY CARRIER<br>REMAINS ACTIVE IN DEEP SPACE</span>'
+            : 'KNOX-01 // ARCHIVE RELAY<br><br>CARRIER LOCKED<br>TRANSMISSION 001 RECOVERED<br><br><span style="opacity:.55">SECONDARY DISPLAY CARRIER DETECTED<br>BEARING: UNRESOLVED</span>';
+        playRelayIdent();
+        transmission.style.opacity = '1';
+        relayPrompt.style.opacity = '0';
+        transmissionTimer = setTimeout(function() {
+            transmission.style.opacity = '0';
+            relayTuned = false;
+        }, 6500);
+    }
+
+    document.addEventListener('keydown', function(e) {
+        if ((e.key === 'f' || e.key === 'F') && appState === 'UNDOCKED') {
+            const distance = cameraA.position.distanceTo(relayGroup.position);
+            if (distance < 155) tuneRelay();
+        }
+    });
+
+    function smoothSignal(edge0, edge1, value) {
+        const t = THREE.MathUtils.clamp((value - edge0) / (edge1 - edge0), 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    function updateRelay(delta, now) {
+        const inFlight = appState === 'UNDOCKED';
+        const archived = !!window._knoxiaRecoveredSignal001;
+        syncRelayArchiveAudio();
+
+        // Continuous world motion prevents an UNDOCK visibility pop. The relay
+        // was already drifting behind the visitor before they entered flight.
+        relayGroup.position.set(
+            RELAY_POS.x + Math.sin(now * 0.00009) * 18,
+            RELAY_POS.y + Math.sin(now * 0.00013 + 1.7) * 12,
+            RELAY_POS.z + Math.cos(now * 0.00008) * 14
+        );
+        relayGroup.rotation.y += delta * 0.018;
+        relayGroup.rotation.z = -0.08 + Math.sin(now * 0.00016) * 0.045;
+        relayRings[0].rotation.z += delta * 0.08;
+        relayRings[1].rotation.y -= delta * 0.12;
+        relayRings[2].rotation.x += delta * 0.16;
+
+        // The display faces away from the opening view, so its animated canvas
+        // only needs updating while the visitor can actually explore it.
+        if (inFlight && now - lastRelayScreenDraw > 75) {
+            lastRelayScreenDraw = now;
+            signalCtx.fillStyle = archived ? '#001018' : '#00120d';
+            signalCtx.fillRect(0, 0, 256, 256);
+            signalCtx.fillStyle = archived ? 'rgba(90,205,255,0.10)' : 'rgba(90,255,185,0.10)';
+            for (let y = 0; y < 256; y += 4) signalCtx.fillRect(0, y, 256, 1);
+            signalCtx.strokeStyle = archived ? 'rgba(125,220,255,0.72)' : 'rgba(135,255,205,0.76)';
+            signalCtx.lineWidth = 3;
+            signalCtx.beginPath();
+            for (let x = 0; x < 256; x += 4) {
+                const carrier = Math.sin(x * 0.09 + now * 0.004) * 9;
+                const noise = (Math.random() - 0.5) * (archived ? 4 : 16);
+                const y = 128 + carrier + noise;
+                if (x === 0) signalCtx.moveTo(x, y); else signalCtx.lineTo(x, y);
+            }
+            signalCtx.stroke();
+            signalCtx.fillStyle = archived ? 'rgba(170,230,255,0.86)' : 'rgba(165,255,215,0.82)';
+            signalCtx.font = 'bold 18px Courier New';
+            signalCtx.fillText(archived ? 'ARCHIVE 01' : 'CARRIER 01', 15, 34);
+            signalCtx.font = '14px Courier New';
+            const archiveStatus = Math.floor(now / 3500) % 2
+                ? 'SECONDARY BUFFER ACTIVE'
+                : 'TRANSFER COMPLETE';
+            signalCtx.fillText(archived ? archiveStatus : 'SEARCHING...', 15, 224);
+            signalScreenTexture.needsUpdate = true;
+        }
+
+        const blink = Math.pow(Math.max(0, Math.sin(now * 0.0031)), 12);
+        if (archived) {
+            const archivedPulse = 0.55 + Math.sin(now * 0.0014) * 0.18;
+            beaconMat.color.setRGB(0.04, 0.38 + archivedPulse * 0.22, 0.62 + archivedPulse * 0.25);
+            beaconLight.color.setHex(0x55ccff);
+            beaconLight.intensity = 1.2 + archivedPulse * 1.1;
+        } else {
+            beaconMat.color.setRGB(0.35 + blink * 0.65, 0.025 + blink * 0.12, 0.02);
+            beaconLight.color.setHex(0xff2018);
+            beaconLight.intensity = blink * 3.8;
+        }
+
+        if (!inFlight) return;
+
+        relayDirection.copy(relayGroup.position).sub(cameraA.position);
+        const distance = relayDirection.length();
+        relayForward.set(0, 0, -1).applyQuaternion(cameraA.quaternion);
+        const alignment = relayForward.dot(relayDirection.normalize());
+        const proximity = 1 - smoothSignal(120, 1500, distance);
+        const aim = smoothSignal(0.15, 0.94, alignment);
+        const strength = THREE.MathUtils.clamp(proximity * (0.24 + aim * 0.76), 0, 1);
+
+        if (strength > 0.055) {
+            const bars = Math.max(1, Math.ceil(strength * 8));
+            const carrierName = archived
+                ? 'KNOX-01 // ARCHIVED'
+                : distance < 520 ? 'KNOX-01' : 'UNIDENTIFIED CARRIER';
+            relayHUD.innerHTML = carrierName + '<br>SIGNAL [' + '■'.repeat(bars) + '·'.repeat(8 - bars) + ']';
+            relayHUD.style.opacity = String(Math.min(0.9, 0.25 + strength));
+        } else {
+            relayHUD.style.opacity = '0';
+        }
+
+        relayPrompt.textContent = archived ? 'F — REPLAY TRANSMISSION' : 'F — TUNE CARRIER';
+        relayPrompt.style.opacity = distance < 155 && !relayTuned ? '1' : '0';
+    }
+
+    // =========================================================
+    // GHOST DESKTOP / DISPLAY BUFFER 002
+    // A second cached artifact, activated only after KNOX-01 is archived.
+    // =========================================================
+    const GHOST_POS = new THREE.Vector3(-1250, -260, 850);
+    const ghostGroup = new THREE.Group();
+    ghostGroup.position.copy(GHOST_POS);
+    ghostGroup.lookAt(0, 0, 0);
+    sceneA.add(ghostGroup);
+
+    const ghostCanvas = document.createElement('canvas');
+    ghostCanvas.width = 640;
+    ghostCanvas.height = 400;
+    const ghostCtx = ghostCanvas.getContext('2d');
+    const ghostTexture = new THREE.CanvasTexture(ghostCanvas);
+    ghostTexture.colorSpace = THREE.SRGBColorSpace;
+    const ghostMaterial = new THREE.MeshBasicMaterial({
+        map: ghostTexture, transparent: true, opacity: 0.02,
+        side: THREE.DoubleSide, depthWrite: false,
+    });
+    const ghostScreen = new THREE.Mesh(new THREE.PlaneGeometry(150, 94), ghostMaterial);
+    ghostGroup.add(ghostScreen);
+
+    const ghostFrameMaterial = new THREE.MeshBasicMaterial({
+        color: 0x6fa8ff, transparent: true, opacity: 0.02,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    [
+        [0, 49, 158, 3], [0, -49, 158, 3], [-79, 0, 3, 100], [79, 0, 3, 100],
+    ].forEach(function(spec) {
+        const edge = new THREE.Mesh(new THREE.PlaneGeometry(spec[2], spec[3]), ghostFrameMaterial);
+        edge.position.set(spec[0], spec[1], -0.5);
+        ghostGroup.add(edge);
+    });
+
+    // Detached window remnants create depth without turning it into a solid prop.
+    const ghostShards = [];
+    [
+        { x:-76, y:38, z:18, w:50, h:28, rot:-0.14 },
+        { x:69, y:-34, z:-15, w:58, h:34, rot:0.11 },
+        { x:45, y:48, z:28, w:38, h:20, rot:0.2 },
+    ].forEach(function(spec) {
+        const shard = new THREE.Mesh(
+            new THREE.PlaneGeometry(spec.w, spec.h),
+            new THREE.MeshBasicMaterial({
+                map: ghostTexture, transparent:true, opacity:0.02,
+                blending:THREE.AdditiveBlending, depthWrite:false, side:THREE.DoubleSide,
+            })
+        );
+        shard.position.set(spec.x, spec.y, spec.z);
+        shard.rotation.z = spec.rot;
+        ghostGroup.add(shard);
+        ghostShards.push(shard);
+    });
+
+    const ghostLight = new THREE.PointLight(0x398cff, 0, 360);
+    ghostLight.position.set(0, 0, 35);
+    ghostGroup.add(ghostLight);
+
+    const ghostImage = new Image();
+    ghostImage.src = './wallpaper_night.jpg';
+    let ghostImageReady = false;
+    ghostImage.addEventListener('load', () => { ghostImageReady = true; });
+
+    const ghostSignal = new THREE.PositionalAudio(listener);
+    const ghostBuffer = listener.context.createBuffer(1, listener.context.sampleRate * 2, listener.context.sampleRate);
+    const ghostData = ghostBuffer.getChannelData(0);
+    let ghostToneState = 0;
+    for (let i = 0; i < ghostData.length; i++) {
+        const bit = Math.floor(i / 900) % 7;
+        const raw = (Math.random() * 2 - 1) * (bit === 0 ? 0.8 : 0.16);
+        ghostToneState = ghostToneState * 0.91 + raw * 0.09;
+        ghostData[i] = ghostToneState;
+    }
+    ghostSignal.setBuffer(ghostBuffer);
+    ghostSignal.setLoop(true);
+    ghostSignal.setRefDistance(95);
+    ghostSignal.setMaxDistance(2100);
+    ghostSignal.setRolloffFactor(1.2);
+    ghostSignal.setVolume(0.035);
+    const ghostFilter = listener.context.createBiquadFilter();
+    ghostFilter.type = 'bandpass';
+    ghostFilter.frequency.value = 2300;
+    ghostFilter.Q.value = 2.8;
+    ghostSignal.setFilter(ghostFilter);
+    ghostGroup.add(ghostSignal);
+
+    const ghostHUD = document.createElement('div');
+    ghostHUD.style.cssText = [
+        'position:fixed','top:70px','left:22px','z-index:510',
+        'color:rgba(145,195,255,.82)','font-family:"Courier New",monospace',
+        'font-size:11px','line-height:1.55','letter-spacing:.12em',
+        'text-shadow:0 0 8px rgba(80,145,255,.45)','opacity:0',
+        'transition:opacity .35s','pointer-events:none',
+    ].join(';');
+    document.body.appendChild(ghostHUD);
+
+    const ghostPrompt = document.createElement('div');
+    ghostPrompt.style.cssText = relayPrompt.style.cssText;
+    ghostPrompt.style.borderColor = 'rgba(125,180,255,.4)';
+    ghostPrompt.style.color = 'rgba(200,225,255,.94)';
+    ghostPrompt.textContent = 'F — RESTORE FRAGMENT';
+    document.body.appendChild(ghostPrompt);
+    const ghostDirection = new THREE.Vector3();
+    const ghostForward = new THREE.Vector3();
+
+    const ghostOverlay = document.createElement('div');
+    ghostOverlay.style.cssText = transmission.style.cssText;
+    const ghostOverlayText = document.createElement('div');
+    ghostOverlayText.style.cssText = transmissionText.style.cssText;
+    ghostOverlayText.style.borderColor = 'rgba(120,175,255,.5)';
+    ghostOverlayText.style.color = '#b8d8ff';
+    ghostOverlay.appendChild(ghostOverlayText);
+    document.body.appendChild(ghostOverlay);
+
+    let ghostInteracting = false;
+    let ghostOverlayTimer = null;
+    let lastGhostDraw = 0;
+
+    function startGhostSignal() {
+        if (!window._knoxiaRecoveredSignal001) return;
+        if (ghostSignal.buffer && !ghostSignal.isPlaying) ghostSignal.play();
+    }
+
+    function stopGhostSignal() {
+        if (ghostSignal.isPlaying) ghostSignal.stop();
+        ghostHUD.style.opacity = '0';
+        ghostPrompt.style.opacity = '0';
+        ghostOverlay.style.opacity = '0';
+        clearTimeout(ghostOverlayTimer);
+        ghostInteracting = false;
+    }
+
+    function restoreGhostFragment() {
+        if (ghostInteracting) return;
+        ghostInteracting = true;
+        const alreadyRecovered = !!window._knoxiaRecoveredFragment002;
+        if (!alreadyRecovered) {
+            window._knoxiaRecoveredFragment002 = true;
+            try { localStorage.setItem('knoxia_recovered_night_wallpaper', '1'); }
+            catch (error) {}
+            window.dispatchEvent(new CustomEvent('knoxia:fragment-recovered', {
+                detail: { id:'DESKTOP_FRAGMENT_002', source:'ORPHANED DISPLAY BUFFER' },
+            }));
+        }
+        ghostOverlayText.innerHTML = alreadyRecovered
+            ? 'DISPLAY BUFFER 002<br><br>FRAGMENT STATUS: RESTORED<br>WALLPAPER: BLISS AT NIGHT<br><br><span style="opacity:.55">AVAILABLE IN MY PICTURES</span>'
+            : 'ORPHANED DISPLAY BUFFER<br><br>FRAGMENT 002 RESTORED<br>BLISS AT NIGHT UNLOCKED<br><br><span style="opacity:.55">SAVED TO: MY PICTURES</span>';
+        ghostOverlay.style.opacity = '1';
+        ghostPrompt.style.opacity = '0';
+        ghostOverlayTimer = setTimeout(function() {
+            ghostOverlay.style.opacity = '0';
+            ghostInteracting = false;
+        }, 6000);
+    }
+
+    document.addEventListener('keydown', function(event) {
+        if ((event.key === 'f' || event.key === 'F') && appState === 'UNDOCKED' && window._knoxiaRecoveredSignal001) {
+            if (cameraA.position.distanceTo(ghostGroup.position) < 150) restoreGhostFragment();
+        }
+    });
+
+    function drawGhostDesktop(now, recovered) {
+        if (ghostImageReady) ghostCtx.drawImage(ghostImage, 0, 0, 640, 400);
+        else {
+            ghostCtx.fillStyle = '#245edb';
+            ghostCtx.fillRect(0, 0, 640, 400);
+        }
+        ghostCtx.fillStyle = '#245edb';
+        ghostCtx.fillRect(0, 370, 640, 30);
+        ghostCtx.fillStyle = '#3b8ef3';
+        ghostCtx.fillRect(0, 0, 640, 25);
+        ghostCtx.fillStyle = '#fff';
+        ghostCtx.font = 'bold 13px Tahoma';
+        ghostCtx.fillText('orphaned_session.exe', 10, 17);
+
+        // A frozen XP error window floats inside the recovered framebuffer.
+        ghostCtx.fillStyle = '#ece9d8';
+        ghostCtx.fillRect(180, 120, 285, 125);
+        ghostCtx.fillStyle = '#0755c9';
+        ghostCtx.fillRect(180, 120, 285, 24);
+        ghostCtx.fillStyle = '#fff';
+        ghostCtx.fillText('Memory could not be read', 190, 137);
+        ghostCtx.fillStyle = '#111';
+        ghostCtx.font = '13px Tahoma';
+        ghostCtx.fillText(recovered ? 'Fragment restored.' : 'Searching for original location...', 205, 185);
+        ghostCtx.strokeStyle = '#777';
+        ghostCtx.strokeRect(180, 120, 285, 125);
+
+        const corruption = recovered ? 3 : 13;
+        for (let i = 0; i < corruption; i++) {
+            const y = Math.floor(Math.random() * 390);
+            const h = 2 + Math.floor(Math.random() * 15);
+            const shift = (Math.random() - 0.5) * (recovered ? 16 : 80);
+            ghostCtx.drawImage(ghostCanvas, 0, y, 640, h, shift, y, 640, h);
+        }
+        ghostCtx.fillStyle = 'rgba(20,90,255,.08)';
+        for (let y = 0; y < 400; y += 4) ghostCtx.fillRect(0, y, 640, 1);
+        ghostTexture.needsUpdate = true;
+    }
+
+    function updateGhostDesktop(delta, now) {
+        const unlocked = !!window._knoxiaRecoveredSignal001;
+        const recovered = !!window._knoxiaRecoveredFragment002;
+        const inFlight = appState === 'UNDOCKED';
+
+        ghostGroup.position.set(
+            GHOST_POS.x + Math.sin(now * 0.00011) * 24,
+            GHOST_POS.y + Math.cos(now * 0.00015) * 18,
+            GHOST_POS.z + Math.sin(now * 0.00008 + 2) * 14
+        );
+        ghostGroup.rotation.z = Math.sin(now * 0.0002) * 0.07;
+        ghostShards.forEach((shard, index) => {
+            shard.position.z += Math.sin(now * 0.001 + index) * delta * 0.35;
+            shard.rotation.z += (index % 2 ? -1 : 1) * delta * 0.015;
+        });
+
+        const reduceMotion = reducedMotionEnabled();
+        const visibleOpacity = unlocked
+            ? (recovered ? 0.72 : (reduceMotion ? 0.68 : 0.55 + Math.random() * 0.3))
+            : 0.015;
+        ghostMaterial.opacity = visibleOpacity;
+        ghostFrameMaterial.opacity = unlocked ? 0.34 : 0.015;
+        ghostShards.forEach(shard => { shard.material.opacity = unlocked ? visibleOpacity * 0.42 : 0.01; });
+        ghostLight.intensity = unlocked
+            ? (recovered ? 1.1 : (reduceMotion ? 1.05 : 0.5 + Math.random() * 1.7))
+            : 0;
+
+        if (inFlight && unlocked && now - lastGhostDraw > (recovered ? 140 : (reduceMotion ? 180 : 70))) {
+            lastGhostDraw = now;
+            drawGhostDesktop(now, recovered);
+        }
+        if (!inFlight || !unlocked) return;
+
+        if (!ghostSignal.isPlaying) ghostSignal.play();
+        ghostSignal.setVolume(recovered ? 0.008 : 0.035);
+        ghostDirection.copy(ghostGroup.position).sub(cameraA.position);
+        const distance = ghostDirection.length();
+        ghostForward.set(0,0,-1).applyQuaternion(cameraA.quaternion);
+        const alignment = ghostForward.dot(ghostDirection.normalize());
+        const strength = THREE.MathUtils.clamp((1 - smoothSignal(110, 1400, distance)) * (0.2 + smoothSignal(0.1,0.93,alignment) * 0.8), 0, 1);
+        ghostHUD.textContent = (recovered ? 'DISPLAY BUFFER 002 // RESTORED' : 'ORPHANED DISPLAY BUFFER') + '  [' + Math.ceil(strength * 100) + '%]';
+        ghostHUD.style.opacity = strength > 0.05 ? String(Math.min(0.9, 0.22 + strength)) : '0';
+        ghostPrompt.textContent = recovered ? 'F — VIEW FRAGMENT' : 'F — RESTORE FRAGMENT';
+        ghostPrompt.style.opacity = distance < 150 && !ghostInteracting ? '1' : '0';
+    }
+
+    // =========================================================
+    // SIGNAL HORIZON / TIME SLIP
+    // Deep-space boundary and a non-collectible temporal event.
+    // =========================================================
+    let timeSlipMotionScale = 1;
+    let shootingStarTimeDirection = 1;
+    let timeSlipTriggered = false;
+    let timeSlipActive = false;
+    let timeSlipElapsed = 0;
+    let signalAudioAltered = false;
+    let lastHistorySample = 0;
+    let previousTemporalCamera = cameraA.position.clone();
+    const temporalHistory = [];
+    const temporalCameraDelta = new THREE.Vector3();
+    const signalOutward = new THREE.Vector3();
+
+    function getSpaceAmbienceVolume() {
+        try { return Number(localStorage.getItem('knoxia_setting_space_ambience') ?? '18') / 100; }
+        catch (error) { return 0.18; }
+    }
+
+    const horizonHUD = document.createElement('div');
+    horizonHUD.style.cssText = [
+        'position:fixed','top:22px','right:22px','z-index:515',
+        'font-family:"Courier New",monospace','font-size:10px','line-height:1.55',
+        'letter-spacing:.13em','text-align:right','color:rgba(155,195,235,.72)',
+        'text-shadow:0 0 8px rgba(70,130,255,.4)','opacity:0',
+        'transition:opacity .4s','pointer-events:none',
+    ].join(';');
+    document.body.appendChild(horizonHUD);
+
+    const horizonVignette = document.createElement('div');
+    horizonVignette.style.cssText = [
+        'position:fixed','inset:0','z-index:505','pointer-events:none','opacity:0',
+        'background:radial-gradient(circle at center,transparent 38%,rgba(0,12,35,.3) 68%,rgba(0,0,10,.88) 100%)',
+        'box-shadow:inset 0 0 140px rgba(35,90,180,.25)',
+        'transition:opacity .15s',
+    ].join(';');
+    document.body.appendChild(horizonVignette);
+
+    const temporalReadout = document.createElement('div');
+    temporalReadout.style.cssText = [
+        'position:fixed','left:50%','top:12%','transform:translateX(-50%)','z-index:530',
+        'font-family:"Courier New",monospace','font-size:12px','letter-spacing:.22em',
+        'color:rgba(185,220,255,.9)','text-shadow:0 0 14px rgba(80,150,255,.8)',
+        'opacity:0','pointer-events:none','white-space:nowrap',
+    ].join(';');
+    document.body.appendChild(temporalReadout);
+
+    const temporalEchoes = [1,2,3].map(function(index) {
+        const material = new THREE.PointsMaterial({
+            size: 1.5 + index * 0.25,
+            color: index === 1 ? 0x8fbaff : index === 2 ? 0x6688ff : 0xb8d8ff,
+            transparent:true, opacity:0, depthWrite:false,
+            blending:THREE.AdditiveBlending, sizeAttenuation:true,
+        });
+        const echo = new THREE.Points(starFieldA.geometry, material);
+        echo.visible = false;
+        sceneA.add(echo);
+        return echo;
+    });
+
+    const temporalTrailGeometry = new THREE.BufferGeometry();
+    temporalTrailGeometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(180 * 3), 3));
+    temporalTrailGeometry.setDrawRange(0, 0);
+    const temporalTrail = new THREE.Line(
+        temporalTrailGeometry,
+        new THREE.LineBasicMaterial({
+            color:0x73aaff, transparent:true, opacity:0,
+            blending:THREE.AdditiveBlending, depthWrite:false,
+        })
+    );
+    temporalTrail.visible = false;
+    sceneA.add(temporalTrail);
+
+    function beginSignalFieldSession() {
+        timeSlipTriggered = false;
+        timeSlipActive = false;
+        timeSlipElapsed = 0;
+        timeSlipMotionScale = 1;
+        shootingStarTimeDirection = 1;
+        temporalHistory.length = 0;
+        previousTemporalCamera.copy(cameraA.position);
+        lastHistorySample = 0;
+        signalAudioAltered = false;
+    }
+
+    function endSignalFieldSession() {
+        timeSlipActive = false;
+        timeSlipMotionScale = 1;
+        shootingStarTimeDirection = 1;
+        horizonHUD.style.opacity = '0';
+        horizonVignette.style.opacity = '0';
+        temporalReadout.style.opacity = '0';
+        renderer.domElement.style.filter = '';
+        temporalEchoes.forEach(echo => { echo.visible = false; echo.material.opacity = 0; });
+        temporalTrail.visible = false;
+        temporalTrail.material.opacity = 0;
+        spaceLowpass.frequency.setTargetAtTime(18000, listener.context.currentTime, 0.08);
+        if (timeSlipTrack.isPlaying) timeSlipTrack.stop();
+        if (spaceAmbienceTrack.isPlaying) spaceAmbienceTrack.setVolume(getSpaceAmbienceVolume());
+        if (starFieldA) starFieldA.material.opacity = 0.8;
+        signalAudioAltered = false;
+    }
+
+    function startTimeSlip() {
+        if (timeSlipTriggered) return;
+        timeSlipTriggered = true;
+        timeSlipActive = true;
+        timeSlipElapsed = 0;
+        if (timeSlipTrack.buffer && !timeSlipTrack.isPlaying) {
+            timeSlipTrack.setVolume(0);
+            timeSlipTrack.play();
+        }
+    }
+
+    function updateTemporalTrail() {
+        const attr = temporalTrailGeometry.attributes.position;
+        const start = Math.max(0, temporalHistory.length - 180);
+        const count = temporalHistory.length - start;
+        for (let i = 0; i < count; i++) {
+            const point = temporalHistory[start + i];
+            attr.setXYZ(i, point.x, point.y, point.z);
+        }
+        attr.needsUpdate = true;
+        temporalTrailGeometry.setDrawRange(0, count);
+    }
+
+    function updateSignalField(delta, now) {
+        if (appState !== 'UNDOCKED' || !flightActive) return;
+        const reduceMotion = reducedMotionEnabled();
+
+        if (now - lastHistorySample > 85) {
+            lastHistorySample = now;
+            temporalHistory.push(cameraA.position.clone());
+            if (temporalHistory.length > 180) temporalHistory.shift();
+            updateTemporalTrail();
+        }
+
+        const distance = cameraA.position.length();
+        const horizon = smoothSignal(2350, 3550, distance);
+        const integrity = Math.max(0, Math.round((1 - horizon) * 100));
+        if (horizon > 0.015) {
+            horizonHUD.innerHTML = 'SOURCE LINK // ' + integrity + '%<br>' + (integrity < 25 ? 'RETURN VECTOR DEGRADED' : 'DEEP SIGNAL FIELD');
+            horizonHUD.style.opacity = String(Math.min(0.92, 0.24 + horizon));
+        } else {
+            horizonHUD.style.opacity = '0';
+        }
+        horizonVignette.style.opacity = String(horizon * 0.86);
+        spaceLowpass.frequency.setTargetAtTime(18000 - horizon * 17200, listener.context.currentTime, 0.08);
+        if (starFieldA) starFieldA.material.opacity = 0.8 * (1 - horizon * 0.58);
+
+        if (distance > 3450) {
+            signalOutward.copy(cameraA.position).normalize();
+            cameraA.position.addScaledVector(signalOutward, -(45 + (distance - 3450) * 0.9) * delta);
+        }
+        if (distance > 2825 && !timeSlipTriggered) startTimeSlip();
+
+        let slipIntensity = 0;
+        if (timeSlipActive) {
+            timeSlipElapsed += delta;
+            if (timeSlipElapsed < 3) slipIntensity = smoothSignal(0,3,timeSlipElapsed);
+            else if (timeSlipElapsed < 12) slipIntensity = 1;
+            else slipIntensity = 1 - smoothSignal(12,15,timeSlipElapsed);
+
+            if (timeSlipElapsed >= 15) {
+                timeSlipActive = false;
+                slipIntensity = 0;
+                if (timeSlipTrack.isPlaying) timeSlipTrack.stop();
+            }
+        }
+
+        const visualSlipIntensity = slipIntensity * (reduceMotion ? 0.28 : 1);
+        timeSlipMotionScale = 1 - slipIntensity * (reduceMotion ? 0.2 : 0.68);
+        shootingStarTimeDirection = reduceMotion
+            ? 1 - slipIntensity * 0.25
+            : 1 - slipIntensity * 1.72;
+        temporalReadout.style.opacity = String(visualSlipIntensity * 0.92);
+        temporalReadout.textContent = 'TEMPORAL OFFSET  -00:00:' + Math.max(0, 15 - timeSlipElapsed).toFixed(1).padStart(4,'0');
+        renderer.domElement.style.filter = visualSlipIntensity > 0
+            ? `saturate(${1 - visualSlipIntensity * 0.35}) contrast(${1 + visualSlipIntensity * 0.16}) hue-rotate(${visualSlipIntensity * 8}deg)`
+            : '';
+
+        temporalCameraDelta.copy(cameraA.position).sub(previousTemporalCamera);
+        previousTemporalCamera.copy(cameraA.position);
+        temporalEchoes.forEach((echo,index) => {
+            echo.visible = visualSlipIntensity > 0.01;
+            echo.material.opacity = visualSlipIntensity * (0.16 - index * 0.025);
+            echo.position.copy(temporalCameraDelta).multiplyScalar(-(index + 1) * 2.8);
+        });
+        temporalTrail.visible = visualSlipIntensity > 0.02;
+        temporalTrail.material.opacity = visualSlipIntensity * 0.68;
+
+        if (horizon > 0.01 || slipIntensity > 0.01) {
+            signalAudioAltered = true;
+            if (spaceAmbienceTrack.isPlaying) {
+                spaceAmbienceTrack.setVolume(getSpaceAmbienceVolume() * (1 - horizon * 0.38) * (1 - slipIntensity * 0.78));
+            }
+            if (timeSlipTrack.isPlaying) timeSlipTrack.setVolume(0.14 * slipIntensity);
+        } else if (signalAudioAltered) {
+            signalAudioAltered = false;
+            if (spaceAmbienceTrack.isPlaying) spaceAmbienceTrack.setVolume(getSpaceAmbienceVolume());
+        }
+    }
 
 
 
@@ -823,16 +2086,27 @@ window.addEventListener('DOMContentLoaded', () => {
     // ENTER STAR ROOM
     // Swap to scene B, fly through stars, then boot into OS.
     // ---------------------------------------------------------------------
-    function enterStarRoom() {
-        if (bootSound.buffer) bootSound.play();
+    let osArrivalPrepared = false;
 
+    function prepareOSForArrival() {
+        if (osArrivalPrepared) return;
+        osArrivalPrepared = true;
+        canvas.style.display = 'none';
+        osLayer.style.display = 'block';
+        osLayer.style.opacity = '1';
+        osLayer.style.clipPath = '';
+        osLayer.style.filter = 'brightness(1.22) saturate(.72) contrast(1.12)';
+        osLayer.style.transform = 'scale(1.006)';
+        window.KnoxiaOS.init();
+        window._ambienceTrack = ambientTrack;
+    }
+
+    function enterStarRoom() {
+        osArrivalPrepared = false;
         // Reset star field positions back to initial distribution
         resetStarFieldB();
         resetOSPreviewScreen();
-
-        // Spawn space core (60% chance, random position)
-        destroySpaceCore();
-        buildSpaceCore();
+        beginSignalTransfer();
 
         // Switch to scene B immediately and start flying
         activeScene  = sceneB;
@@ -848,22 +2122,29 @@ window.addEventListener('DOMContentLoaded', () => {
             doScreenCrash(() => {
                 activeScene  = sceneA;
                 activeCamera = cameraA;
-                canvas.style.display = 'none';
-                osLayer.style.display = 'block';
-                gsap.from(osLayer, { opacity:0, duration:0.7, ease:'power2.out' });
+                prepareOSForArrival();
                 appState = 'OS_ACTIVE';
 
-                if (bootSound.buffer && ambientTrack.buffer) {
-                    const bootDur = bootSound.buffer.duration * 1000;
+                gsap.killTweensOf(osLayer);
+                if (reducedMotionEnabled()) {
+                    gsap.to(osLayer, { opacity:1, filter:'none', transform:'none', duration:0.28, ease:'power1.out' });
+                } else {
+                    gsap.to(osLayer, {
+                        filter:'none',
+                        transform:'none',
+                        duration:0.48,
+                        ease:'power2.out',
+                    });
+                }
+                if (ambientTrack.buffer) {
+                    const bootDur = bootSound.buffer ? bootSound.buffer.duration * 1000 : 900;
                     setTimeout(() => {
+                        if (appState !== 'OS_ACTIVE') return;
                         ambientTrack.setVolume(0);
-                        ambientTrack.play();
-                        gsap.to(ambientTrack.gain.gain, { value:0.28, duration:5, ease:'power1.in' });
+                        if (!ambientTrack.isPlaying) ambientTrack.play();
+                        gsap.to(ambientTrack.gain.gain, { value:getOSAmbienceVolume(), duration:5, ease:'power1.in' });
                     }, Math.max(0, bootDur - 1500));
                 }
-
-                window.KnoxiaOS.init();
-                window._ambienceTrack = ambientTrack;
             });
         });
 
@@ -895,6 +2176,9 @@ window.addEventListener('DOMContentLoaded', () => {
         function tick(now) {
             const elapsed = now - startTime;
             const t       = Math.min(elapsed / TOTAL_MS, 1);
+            const transferProgress = THREE.MathUtils.clamp((t - startT) / (1 - startT), 0, 1);
+            const reduceMotion = reducedMotionEnabled();
+            updateSignalTransfer(transferProgress, now);
 
             // Speed curve: power of 2.8 gives a smooth but not too-flat start.
             // At t=0.45 this gives eased-0.12, meaning we're already moving.
@@ -914,8 +2198,11 @@ window.addEventListener('DOMContentLoaded', () => {
             cameraB.lookAt(driftX * 0.3, driftY * 0.3, camZ - 100);
 
             // FOV expands smoothly during the latter half of the journey
-            cameraB.fov = 75 + Math.pow(Math.max(0, (t - 0.5) / 0.5), 2) * 28;
+            cameraB.fov = 75 + Math.pow(Math.max(0, (t - 0.5) / 0.5), 2) * (reduceMotion ? 8 : 28);
             cameraB.updateProjectionMatrix();
+            renderer.domElement.style.filter = reduceMotion
+                ? `contrast(${1 + transferProgress * 0.04})`
+                : `contrast(${1 + transferProgress * 0.16}) saturate(${1 - transferProgress * 0.22}) drop-shadow(${Math.sin(now * 0.012) * (1 - transferProgress) * 2}px 0 rgba(60,130,255,.22))`;
 
             // The OS preview screen grows into view dead ahead - this is the
             // target we're flying toward. It fades in, wobbles gently like a
@@ -955,6 +2242,7 @@ window.addEventListener('DOMContentLoaded', () => {
             if (t < 1) {
                 rafId = requestAnimationFrame(tick);
             } else {
+                updateSignalTransfer(1, now);
                 cameraB.fov = 75;
                 cameraB.updateProjectionMatrix();
                 onComplete();
@@ -990,16 +2278,27 @@ window.addEventListener('DOMContentLoaded', () => {
         gsap.to(osScreenMesh.material, { opacity: 0, duration: 0.18, delay: 0.16 });
         gsap.to(osScreenGlow.material, { opacity: 0, duration: 0.18, delay: 0.16 });
 
+        // The boot chord belongs to synchronization, not the beginning of the
+        // journey. It lands as the incoming carrier finally locks to KnoxiaOS.
+        // A very short silence separates acceleration from lock, giving the
+        // boot chord a clean transient instead of burying it in the carrier.
+        setTimeout(function() { stopSignalTransferAudio(); }, PUNCH_MS * 0.38);
+        setTimeout(function() {
+            if (bootSound.buffer && !bootSound.isPlaying) bootSound.play();
+        }, PUNCH_MS * 0.55);
+
         // Camera shake - builds through the lunge
-        const shakeStart = performance.now();
-        (function shakeTick() {
-            const e = performance.now() - shakeStart;
-            if (e >= PUNCH_MS) return;
-            const mag = Math.pow(e / PUNCH_MS, 2) * 2.2;
-            cameraB.position.x += (Math.random() - 0.5) * mag;
-            cameraB.position.y += (Math.random() - 0.5) * mag;
-            requestAnimationFrame(shakeTick);
-        })();
+        if (!reducedMotionEnabled()) {
+            const shakeStart = performance.now();
+            (function shakeTick() {
+                const e = performance.now() - shakeStart;
+                if (e >= PUNCH_MS) return;
+                const mag = Math.pow(e / PUNCH_MS, 2) * 2.2;
+                cameraB.position.x += (Math.random() - 0.5) * mag;
+                cameraB.position.y += (Math.random() - 0.5) * mag;
+                requestAnimationFrame(shakeTick);
+            })();
+        }
 
         // Impact flash fires right as the camera reaches the screen
         setTimeout(() => {
@@ -1008,61 +2307,90 @@ window.addEventListener('DOMContentLoaded', () => {
                 cameraB.fov = 75;
                 cameraB.updateProjectionMatrix();
                 onComplete();
-            });
+            }, prepareOSForArrival);
         }, PUNCH_MS * 0.62);
     }
 
     // -- Impact flash -------------------------------------------------------
-    // Radial speed-line burst + white blowout, drawn on the crtCanvas overlay
-    function playImpactFlash(onComplete) {
+    // Horizontal CRT synchronization lock. The incoming image compresses to a
+    // phosphor line, blooms, then releases the already-built desktop beneath.
+    function playImpactFlash(onComplete, onPeak) {
         const w = crtCanvas.width, h = crtCanvas.height;
         const cx = w / 2, cy = h / 2;
-        const streaks = Array.from({ length: 48 }, (_, i) => ({
-            angle: Math.random() * Math.PI * 2,
-            len:   0.45 + (i % 6) * 0.12,
-        }));
-
-        const STREAK_MS = 110, FLASH_IN = 70, HOLD = 70, FLASH_OUT = 360;
+        const PINCH_MS = 145, BLOOM_MS = 95, HOLD_MS = 55, RELEASE_MS = 430;
+        const PEAK_AT = PINCH_MS + BLOOM_MS;
+        const TOTAL_MS = PEAK_AT + HOLD_MS + RELEASE_MS;
         const start = performance.now();
+        let peakPrepared = false;
 
-        // At the same moment, hide the WebGL canvas (OS will appear behind)
-        setTimeout(() => { canvas.style.display = 'none'; }, FLASH_IN + HOLD - 10);
+        function smooth01(value) {
+            const t = Math.max(0, Math.min(1, value));
+            return t * t * (3 - 2 * t);
+        }
 
         function tick(now) {
             const e = now - start;
             crtCtx.clearRect(0, 0, w, h);
 
-            // Radial speed-line burst, fading as it expands outward
-            const streakT = Math.min(e / STREAK_MS, 1);
-            crtCtx.save();
-            crtCtx.globalCompositeOperation = 'lighter';
-            streaks.forEach((s, i) => {
-                const len   = streakT * Math.max(w, h) * s.len;
-                const x2    = cx + Math.cos(s.angle) * len;
-                const y2    = cy + Math.sin(s.angle) * len;
-                const alpha = (1 - streakT) * 0.6;
-                crtCtx.strokeStyle = i % 3 === 0 ? `rgba(255,255,255,${alpha})` : `rgba(150,200,255,${alpha})`;
-                crtCtx.lineWidth = 1.5;
-                crtCtx.beginPath();
-                crtCtx.moveTo(cx, cy);
-                crtCtx.lineTo(x2, y2);
-                crtCtx.stroke();
-            });
-            crtCtx.restore();
+            const pinch = smooth01(e / PINCH_MS);
+            const bloom = smooth01((e - PINCH_MS) / BLOOM_MS);
+            const release = smooth01((e - PEAK_AT - HOLD_MS) / RELEASE_MS);
+            const bandHeight = Math.max(2, h * (1 - pinch));
 
-            // White blowout
-            let alpha;
-            if      (e < FLASH_IN)        alpha = e / FLASH_IN;
-            else if (e < FLASH_IN + HOLD) alpha = 1;
-            else {
-                const t = (e - FLASH_IN - HOLD) / FLASH_OUT;
-                alpha = 1 - Math.pow(t, 0.6);
-                if (t >= 1) { onComplete(); return; }
+            // Chromatic edge echoes collapse toward the centre before the
+            // phosphor line locks. This is closer to degauss/sync than impact.
+            if (e < PEAK_AT) {
+                const edgeAlpha = (1 - bloom) * 0.34;
+                crtCtx.fillStyle = `rgba(35,90,255,${edgeAlpha})`;
+                crtCtx.fillRect(0, cy - bandHeight * 0.5 - 5, w, bandHeight);
+                crtCtx.fillStyle = `rgba(255,45,70,${edgeAlpha * 0.58})`;
+                crtCtx.fillRect(0, cy - bandHeight * 0.5 + 5, w, bandHeight);
+                const carrier = crtCtx.createLinearGradient(0, cy - bandHeight * 0.5, 0, cy + bandHeight * 0.5);
+                carrier.addColorStop(0, 'rgba(165,210,255,0)');
+                carrier.addColorStop(0.5, `rgba(215,238,255,${0.18 + pinch * 0.68})`);
+                carrier.addColorStop(1, 'rgba(165,210,255,0)');
+                crtCtx.fillStyle = carrier;
+                crtCtx.fillRect(0, cy - bandHeight * 0.5, w, bandHeight);
             }
-            crtCtx.fillStyle = `rgba(255,255,255,${alpha})`;
+
+            const flashAlpha = e < PINCH_MS
+                ? pinch * 0.28
+                : e < PEAK_AT + HOLD_MS
+                    ? 0.28 + bloom * 0.72
+                    : 1 - release;
+            crtCtx.fillStyle = `rgba(220,239,255,${flashAlpha})`;
             crtCtx.fillRect(0, 0, w, h);
 
-            requestAnimationFrame(tick);
+            const lineWidth = Math.max(1, 18 * (1 - bloom) + 2);
+            const syncGrad = crtCtx.createLinearGradient(0, cy - lineWidth, 0, cy + lineWidth);
+            syncGrad.addColorStop(0, 'rgba(255,255,255,0)');
+            syncGrad.addColorStop(0.5, `rgba(255,255,255,${Math.min(1, 0.55 + pinch) * (1 - release)})`);
+            syncGrad.addColorStop(1, 'rgba(255,255,255,0)');
+            crtCtx.fillStyle = syncGrad;
+            crtCtx.fillRect(0, cy - lineWidth, w, lineWidth * 2);
+
+            // A restrained degauss ring is visible during release, tying the
+            // final frame back to the physical CRT without another explosion.
+            if (release > 0 && release < 1 && !reducedMotionEnabled()) {
+                crtCtx.save();
+                crtCtx.globalAlpha = (1 - release) * 0.2;
+                crtCtx.strokeStyle = '#89c5ff';
+                crtCtx.lineWidth = 2;
+                crtCtx.beginPath();
+                crtCtx.ellipse(cx, cy, w * (0.08 + release * 0.55), h * (0.05 + release * 0.42), 0, 0, Math.PI * 2);
+                crtCtx.stroke();
+                crtCtx.restore();
+            }
+
+            if (!peakPrepared && e >= PEAK_AT) {
+                peakPrepared = true;
+                canvas.style.display = 'none';
+                if (onPeak) onPeak();
+                endSignalTransfer();
+            }
+
+            if (e < TOTAL_MS) requestAnimationFrame(tick);
+            else onComplete();
         }
         requestAnimationFrame(tick);
     }
@@ -1109,7 +2437,7 @@ window.addEventListener('DOMContentLoaded', () => {
                             if (ambientTrack.buffer) {
                                 ambientTrack.setVolume(0);
                                 ambientTrack.play();
-                                gsap.to(ambientTrack.gain.gain, { value:0.28, duration:3 });
+                                gsap.to(ambientTrack.gain.gain, { value:getOSAmbienceVolume(), duration:3 });
                             }
                         }
                     });
@@ -1158,100 +2486,130 @@ window.addEventListener('DOMContentLoaded', () => {
 
     // ---------------------------------------------------------------------
     // SHUTDOWN
-    // CRT flicker - collapse line - zoom back through stars - zoom out to intro
+    // KnoxiaOS loses sync, collapses back into its carrier, then travels out
+    // through the same signal tunnel before the visitor leaves the CRT.
     // ---------------------------------------------------------------------
+    function resetOSAfterShutdown() {
+        osArrivalPrepared = false;
+        crtCanvas.style.display = 'none';
+        crtCtx.clearRect(0, 0, crtCanvas.width, crtCanvas.height);
+        window._previewLive = false;
+        window._previewAlpha = 0;
+        clearScreenCanvas();
+        if (window._screenMesh && screenTexture) {
+            window._screenMesh.material.map = screenTexture;
+            window._screenMesh.material.needsUpdate = true;
+        }
+
+        stopSignalTransferAudio(true);
+        signalTransferLayer.style.display = 'none';
+        signalTransferLayer.style.opacity = '0';
+        renderer.domElement.style.filter = '';
+        resetStarFieldB();
+        resetOSPreviewScreen();
+        if (tunnelStarsA) tunnelStarsA.material.opacity = 0;
+
+        activeScene = sceneA;
+        activeCamera = cameraA;
+        starFieldB.material.opacity = 0;
+        cameraB.position.set(0, 0, 0);
+        cameraB.fov = 75;
+        cameraB.updateProjectionMatrix();
+        if (starFieldA) starFieldA.material.opacity = 0.8;
+
+        osLayer.style.display = 'none';
+        osLayer.style.opacity = '1';
+        osLayer.style.clipPath = '';
+        osLayer.style.filter = '';
+        osLayer.style.transform = '';
+        osLayer.innerHTML = `
+            <div id="desktop"></div>
+            <div id="start-menu"></div>
+            <div id="taskbar"></div>
+            <div id="menubar"         style="display:none;"></div>
+            <div id="app-menu"        style="display:none;"></div>
+            <div id="dock-container"  style="display:none;"><div id="dock"></div></div>
+            <div id="taskbar-windows" style="display:none;"></div>
+            <div id="system-tray"     style="display:none;"></div>
+            <div id="clock"           style="display:none;"></div>
+        `;
+    }
+
+    function finishShutdownAtMonitor() {
+        gsap.to(transOverlay, {
+            opacity:1, duration:0.32, ease:'power2.in',
+            onComplete:function() {
+                resetOSAfterShutdown();
+                canvas.style.display = 'block';
+                cameraA.position.set(0, 0, 4.5);
+                cameraA.lookAt(0, 0, 0);
+                gsap.to(transOverlay, {
+                    opacity:0, duration:0.55, delay:0.08,
+                    onComplete:function() {
+                        gsap.to(cameraA.position, {
+                            x:menuPos.x, y:menuPos.y, z:menuPos.z,
+                            duration:3, ease:'expo.inOut',
+                            onUpdate:function() { cameraA.lookAt(0,0,0); },
+                            onComplete:function() {
+                                appState = 'INTRO';
+                                uiOverlay.style.display = 'flex';
+                                uiOverlay.style.pointerEvents = 'auto';
+                                gsap.set(uiOverlay, { opacity:0 });
+                                gsap.to(uiOverlay, { opacity:1, duration:1.5, ease:'power2.out' });
+                                gsap.to(introLight, { intensity:80, duration:2 });
+                                startMonitorIdleEasterEgg();
+                            },
+                        });
+                    },
+                });
+            },
+        });
+    }
+
     window.addEventListener('knoxiaos:shutdown', () => {
         if (appState !== 'OS_ACTIVE') return;
         appState = 'SHUTTING_DOWN';
 
-        // Stop all audio immediately
-        if (ambientTrack.isPlaying) ambientTrack.stop();
-        ambientTrack.gain.gain.value = 0;
+        if (ambientTrack.isPlaying) {
+            gsap.killTweensOf(ambientTrack.gain.gain);
+            gsap.to(ambientTrack.gain.gain, {
+                value:0, duration:0.72, ease:'power2.in',
+                onComplete:function() { if (ambientTrack.isPlaying) ambientTrack.stop(); },
+            });
+        }
         if (bootSound.isPlaying) bootSound.stop();
         if (shutdownSound.buffer) shutdownSound.play();
 
-        // Show CRT canvas over OS
-        crtCanvas.width         = window.innerWidth;
-        crtCanvas.height        = window.innerHeight;
-        crtCanvas.style.display = 'block';
-        crtCanvas.style.opacity = '1';
+        resetStarFieldB();
+        syncSignalTargetWallpaper();
+        drawSignalTarget(performance.now(), 1);
+        osScreenMesh.material.opacity = 1;
+        osScreenGlow.material.opacity = 0.78;
+        cameraB.position.set(0, 0, -(TUNNEL_LENGTH * 0.92));
+        cameraB.lookAt(0, 0, OS_SCREEN_Z);
+        cameraB.fov = reducedMotionEnabled() ? 83 : 103;
+        cameraB.updateProjectionMatrix();
+        activeScene = sceneB;
+        activeCamera = cameraB;
+        canvas.style.display = 'block';
+        starFieldB.material.opacity = 0;
+        beginSignalTermination();
+        updateSignalTermination(0, performance.now());
 
-        // Go straight to CRT collapse - no flicker
-        window._crtCollapseRunning = false;
-        osLayer.style.display = 'none';
-        playCRTCollapse(() => {
-            gsap.to(transOverlay, {
-                opacity: 1, duration: 0.4,
-                onComplete: () => {
-                    // -- Full reset ----------------------------------------
-                    crtCanvas.style.display = 'none';
-                    crtCtx.clearRect(0, 0, crtCanvas.width, crtCanvas.height);
-                    canvas.style.display = 'block';
-
-                    // Reset preview - screen goes black
-                    window._previewLive  = false;
-                    window._previewAlpha = 0;
-                    clearScreenCanvas();
-                    if (window._screenMesh && screenTexture) {
-                        window._screenMesh.material.map = screenTexture;
-                        window._screenMesh.material.needsUpdate = true;
-                    }
-
-                    // Reset space core and star fields
-                    destroySpaceCore();
-                    resetStarFieldB();
-                    resetOSPreviewScreen();
-                    if (typeof tunnelStarsA !== 'undefined' && tunnelStarsA) tunnelStarsA.material.opacity = 0;
-
-                    // Reset both scenes and cameras
-                    activeScene  = sceneA;
-                    activeCamera = cameraA;
-                    starFieldB.material.opacity = 0;
-                    cameraB.position.set(0, 0, 0);
-                    cameraB.fov = 75;
-                    cameraB.updateProjectionMatrix();
-                    if (starFieldA) starFieldA.material.opacity = 0.8;
-
-                    // Reset OS layer to XP structure
-                    osLayer.style.display = 'none';
-                    osLayer.style.opacity = '1';
-                    osLayer.innerHTML = `
-                        <div id="desktop"></div>
-                        <div id="start-menu"></div>
-                        <div id="taskbar"></div>
-                        <div id="menubar"         style="display:none;"></div>
-                        <div id="app-menu"        style="display:none;"></div>
-                        <div id="dock-container"  style="display:none;"><div id="dock"></div></div>
-                        <div id="taskbar-windows" style="display:none;"></div>
-                        <div id="system-tray"     style="display:none;"></div>
-                        <div id="clock"           style="display:none;"></div>
-                    `;
-
-                    // Place camera just in front of monitor then zoom out
-                    cameraA.position.set(0, 0, 4.5);
-                    cameraA.lookAt(0, 0, 0);
-
-                    gsap.to(transOverlay, {
-                        opacity: 0, duration: 0.6, delay: 0.1,
-                        onComplete: () => {
-                            gsap.to(cameraA.position, {
-                                x: menuPos.x, y: menuPos.y, z: menuPos.z,
-                                duration: 3.0, ease: 'expo.inOut',
-                                onUpdate: () => cameraA.lookAt(0, 0, 0),
-                                onComplete: () => {
-                                    appState = 'INTRO';
-                                    uiOverlay.style.display       = 'flex';
-                                    uiOverlay.style.pointerEvents = 'auto';
-                                    gsap.set(uiOverlay, { opacity: 0 });
-                                    gsap.to(uiOverlay,  { opacity: 1, duration: 1.5, ease: 'power2.out' });
-                                    gsap.to(introLight, { intensity: 80, duration: 2 });
-                                    startMonitorIdleEasterEgg();
-                                }
-                            });
-                        }
-                    });
-                }
-            });
+        gsap.killTweensOf(osLayer);
+        const collapseDuration = reducedMotionEnabled() ? 0.42 : 0.72;
+        gsap.to(osLayer, {
+            clipPath:'inset(49.8% 0 49.8% 0)',
+            filter:'brightness(2.2) saturate(.25) contrast(1.35)',
+            duration:collapseDuration,
+            ease:reducedMotionEnabled() ? 'power1.in' : 'steps(12)',
+            onUpdate:function() {
+                updateSignalTermination(this.progress() * 0.12, performance.now());
+            },
+            onComplete:function() {
+                osLayer.style.display = 'none';
+                flyBackThroughStars(finishShutdownAtMonitor);
+            },
         });
     });
 
@@ -1416,6 +2774,8 @@ window.addEventListener('DOMContentLoaded', () => {
         function tick(now) {
             const elapsed = now - startTime;
             const t       = Math.min(elapsed / TOTAL_MS, 1);
+            const reduceMotion = reducedMotionEnabled();
+            updateSignalTermination(0.12 + t * 0.88, now);
 
             // Single continuous deceleration - exact mirror of the entry curve.
             const eased = 1 - Math.pow(1 - t, 2.8);
@@ -1431,11 +2791,16 @@ window.addEventListener('DOMContentLoaded', () => {
             cameraB.lookAt(cameraB.position.x * 0.3, cameraB.position.y * 0.3, camZ - 100);
 
             // FOV narrows smoothly back to normal as we decelerate
-            cameraB.fov = 103 - Math.pow(t, 2) * 28;
+            cameraB.fov = (reduceMotion ? 83 : 103) - Math.pow(t, 2) * (reduceMotion ? 8 : 28);
             cameraB.updateProjectionMatrix();
+            renderer.domElement.style.filter = reduceMotion
+                ? `contrast(${1.04 - t * 0.04})`
+                : `contrast(${1.16 - t * 0.16}) saturate(${0.78 + t * 0.22})`;
 
             // Star fade in from 0 at start (was faded by warp)
             starFieldB.material.opacity = Math.min(t * 5, 0.9);
+            osScreenMesh.material.opacity = Math.max(0, 1 - t * 5);
+            osScreenGlow.material.opacity = Math.max(0, 0.78 - t * 3.9);
 
             // Recycle stars behind camera
             const positions = starFieldB.geometry.attributes.position;
@@ -1452,7 +2817,11 @@ window.addEventListener('DOMContentLoaded', () => {
             positions.needsUpdate = true;
 
             if (t < 1) requestAnimationFrame(tick);
-            else onComplete();
+            else {
+                renderer.domElement.style.filter = '';
+                endSignalTransfer();
+                onComplete();
+            }
         }
         requestAnimationFrame(tick);
     }
@@ -1597,16 +2966,18 @@ window.addEventListener('DOMContentLoaded', () => {
     // RENDER LOOP - renders whichever scene is active
     // ---------------------------------------------------------------------
     let lastTime = performance.now();
+    let lastSceneATwinkle = 0;
 
     function animate() {
         requestAnimationFrame(animate);
         const now   = performance.now();
-        const delta = (now - lastTime) / 1000;
+        const delta = Math.min((now - lastTime) / 1000, 0.05);
         lastTime = now;
 
         // Scene A maintenance
         if (activeScene === sceneA) {
-            if (starFieldA) {
+            if (starFieldA && now - lastSceneATwinkle >= 50) {
+                lastSceneATwinkle = now;
                 // starFieldA.rotation.y += delta * 0.002; // static starfield
                 const colors = starFieldA.geometry.attributes.color;
                 for (let i = 0; i < starOffsetsA.length; i++) {
@@ -1625,7 +2996,7 @@ window.addEventListener('DOMContentLoaded', () => {
                 else if (ud.life > ud.fadeOutStart)   opacity = 1-(ud.life-ud.fadeOutStart)/(ud.maxLife-ud.fadeOutStart);
                 else                                  opacity = 1;
                 s.material.opacity = Math.max(0,Math.min(1,opacity));
-                s.position.add(ud.velocity.clone().multiplyScalar(delta));
+                s.position.addScaledVector(ud.velocity, delta * shootingStarTimeDirection);
                 if (ud.life >= ud.maxLife) {
                     sceneA.remove(s); s.geometry.dispose(); s.material.dispose(); shootingStars.splice(i,1);
                 }
@@ -1640,23 +3011,23 @@ window.addEventListener('DOMContentLoaded', () => {
             document.body.style.cursor = 'default';
         }
 
-        // Black hole animation - update uniforms, billboard faces camera
-        if (window._bhAnimate) window._bhAnimate(delta, now, renderer);
-        if (window._sunAnimate) window._sunAnimate(delta, now);
-        if (window._planetsAnimate) window._planetsAnimate(delta, now);
-
         // Free flight movement
-        if (flightActive && window._bhState && window._bhState() !== 'swallowed') {
-            var fwd   = new THREE.Vector3(0,0,-1).applyQuaternion(cameraA.quaternion);
-            var right = new THREE.Vector3(1,0, 0).applyQuaternion(cameraA.quaternion);
-            var up    = new THREE.Vector3(0,1, 0);
-            const spd = flightKeys.shift ? flightSpeedBoost : flightSpeed;
-            if (flightKeys.w) cameraA.position.addScaledVector(fwd,    spd*delta);
-            if (flightKeys.s) cameraA.position.addScaledVector(fwd,   -spd*delta);
-            if (flightKeys.a) cameraA.position.addScaledVector(right,  -spd*delta);
-            if (flightKeys.d) cameraA.position.addScaledVector(right,   spd*delta);
-            if (flightKeys.q) cameraA.position.addScaledVector(up,     -spd*delta);
-            if (flightKeys.e) cameraA.position.addScaledVector(up,      spd*delta);
+        if (flightActive) {
+            flightForward.set(0,0,-1).applyQuaternion(cameraA.quaternion);
+            flightRight.set(1,0,0).applyQuaternion(cameraA.quaternion);
+            const spd = (flightKeys.shift ? flightSpeedBoost : flightSpeed) * timeSlipMotionScale;
+            if (flightKeys.w) cameraA.position.addScaledVector(flightForward,  spd*delta);
+            if (flightKeys.s) cameraA.position.addScaledVector(flightForward, -spd*delta);
+            if (flightKeys.a) cameraA.position.addScaledVector(flightRight,   -spd*delta);
+            if (flightKeys.d) cameraA.position.addScaledVector(flightRight,    spd*delta);
+            if (flightKeys.q) cameraA.position.addScaledVector(flightUp,      -spd*delta);
+            if (flightKeys.e) cameraA.position.addScaledVector(flightUp,       spd*delta);
+        }
+
+        if (activeScene === sceneA) {
+            updateRelay(delta, now);
+            updateGhostDesktop(delta, now);
+            updateSignalField(delta, now);
         }
 
         renderer.autoClear = true;
@@ -1683,7 +3054,8 @@ window.addEventListener('DOMContentLoaded', () => {
         }
 
         // -- Live monitor screen preview ------------------------------------
-        if (window._previewLive && window._previewRT && window._previewCam && monitorGroup) {
+        if (window._previewLive && window._previewRT && window._previewCam && monitorGroup && now - lastPreviewFrame >= 66) {
+            lastPreviewFrame = now;
             // Update preview camera to match cameraA
             window._previewCam.position.copy(cameraA.position);
             window._previewCam.quaternion.copy(cameraA.quaternion);
@@ -1707,21 +3079,19 @@ window.addEventListener('DOMContentLoaded', () => {
             screenCtx.fillStyle = '#000';
             screenCtx.fillRect(0, 0, W, H);
 
-            // Draw render target content via a temp ImageData
+            // Draw render target content via the reusable ImageData buffer
             // Three.js render target - read pixels - draw on canvas
-            const pixelBuffer = new Uint8Array(W * H * 4);
-            renderer.readRenderTargetPixels(window._previewRT, 0, 0, W, H, pixelBuffer);
+            renderer.readRenderTargetPixels(window._previewRT, 0, 0, W, H, previewPixelBuffer);
 
             // Flip Y (WebGL is bottom-up, canvas is top-down)
-            const imageData = new ImageData(W, H);
             for (let y = 0; y < H; y++) {
                 const srcRow = (H - 1 - y) * W * 4;
                 const dstRow = y * W * 4;
-                imageData.data.set(pixelBuffer.subarray(srcRow, srcRow + W * 4), dstRow);
+                previewImageData.data.set(previewPixelBuffer.subarray(srcRow, srcRow + W * 4), dstRow);
             }
 
             // Draw with alpha blend onto canvas
-            previewOffscreenCtx.putImageData(imageData, 0, 0);
+            previewOffscreenCtx.putImageData(previewImageData, 0, 0);
 
             screenCtx.globalAlpha = alpha;
             screenCtx.drawImage(previewOffscreen, 0, 0);
@@ -1739,1141 +3109,4 @@ window.addEventListener('DOMContentLoaded', () => {
     });
 
     animate();
-
-
-
-
-
-    // JS smoothstep helper used by black hole locator
-    function smoothstepJS(edge0, edge1, x) {
-        const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
-        return t * t * (3 - 2 * t);
-    }
-
-    // =========================================================
-    // BLACK HOLE -- Cinematic Interstellar-style
-    // =========================================================
-    (function buildBlackHole() {
-
-        const BH_POS = new THREE.Vector3(0, -80, 1800);
-        window._BH_POS = BH_POS;
-        const BH_PULL_START  = 500;
-        const BH_PULL_STRONG = 200;
-        const BH_SWALLOW     = 18;
-
-        let bhState = 'idle';
-
-        // ================================================================
-        // BLACK HOLE - Geometry-based approach
-        // Dark sphere + animated accretion disk ring + lensing halo layers
-        // + screen-space warp canvas overlay for star distortion effect
-        // ================================================================
-
-        const bhGroup = new THREE.Group();
-        bhGroup.position.copy(BH_POS);
-        bhGroup.visible = false;
-        sceneA.add(bhGroup);
-
-        // -- Event horizon: pure black sphere ----------------------------
-        const horizonGeo = new THREE.SphereGeometry(28, 64, 64);
-        const horizonMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
-        const horizonMesh = new THREE.Mesh(horizonGeo, horizonMat);
-        bhGroup.add(horizonMesh);
-
-        // -- Photon ring: thin bright torus just outside horizon ---------
-        const photonRingGeo = new THREE.TorusGeometry(30, 0.7, 16, 200);
-        const photonRingMat = new THREE.MeshBasicMaterial({
-            color: 0xfff0d0,
-            transparent: true,
-            opacity: 0.9,
-        });
-        const photonRing = new THREE.Mesh(photonRingGeo, photonRingMat);
-        photonRing.rotation.x = Math.PI / 2;
-        bhGroup.add(photonRing);
-
-        // -- Accretion disk: multiple layered rings with custom shader ---
-        const diskVert = `
-            varying vec2 vUv;
-            varying vec3 vPos;
-            void main() {
-                vUv = uv;
-                vPos = position;
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-        `;
-        const diskFrag = `
-            precision highp float;
-            varying vec2 vUv;
-            varying vec3 vPos;
-            uniform float uTime;
-
-            float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
-            float noise(vec2 p) {
-                vec2 i = floor(p), f = fract(p), u = f*f*(3.0-2.0*f);
-                return mix(mix(hash(i), hash(i+vec2(1,0)), u.x),
-                           mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), u.x), u.y);
-            }
-            float fbm(vec2 p) {
-                return noise(p)*0.5 + noise(p*2.1+vec2(9.2,3.1))*0.25 + noise(p*4.3+vec2(2.8,7.4))*0.125;
-            }
-
-            void main() {
-                // vUv.x = angle (0..1), vUv.y = radial (0=inner, 1=outer)
-                float angle  = vUv.x;
-                float radial = vUv.y;
-
-                // Turbulent flow bands
-                float flow = fbm(vec2(angle * 6.0 + uTime * 0.12, radial * 4.0 - uTime * 0.07));
-                flow      += fbm(vec2(angle * 12.0 - uTime * 0.09, radial * 8.0)) * 0.4;
-                flow       = clamp(flow, 0.0, 1.0);
-
-                // Radial brightness: very bright inner edge, fades out
-                float brightness = pow(1.0 - radial, 2.2) * (0.6 + flow * 0.4);
-
-                // Relativistic doppler: one side ~2x brighter
-                float doppler = 0.45 + 0.55 * cos(angle * 6.28318 + uTime * 0.15);
-                brightness *= 0.5 + doppler * 1.0;
-
-                // Color: dark ember -> orange -> white-yellow hot inner
-                vec3 col = mix(vec3(0.08, 0.02, 0.00),
-                               vec3(0.90, 0.35, 0.04),
-                               smoothstep(0.0, 0.6, 1.0 - radial));
-                col       = mix(col,
-                               vec3(1.00, 0.94, 0.78),
-                               smoothstep(0.3, 1.0, 1.0 - radial));
-                col      += vec3(1.0, 0.6, 0.15) * smoothstep(0.65, 1.0, flow) * 0.6 * brightness;
-
-                // Edge fade at both inner and outer rim
-                float edgeFade = smoothstep(0.0, 0.06, radial) * smoothstep(1.0, 0.88, radial);
-                float alpha    = brightness * edgeFade * 2.0;
-                alpha          = clamp(alpha, 0.0, 1.0);
-
-                gl_FragColor = vec4(col * alpha, alpha);
-            }
-        `;
-
-        // Build disk as a ring geometry with UVs mapped to angle/radial
-        function buildDiskRing(innerR, outerR, segments) {
-            const geo = new THREE.BufferGeometry();
-            const verts = [], uvs = [], indices = [];
-            for (let i = 0; i <= segments; i++) {
-                const angle = (i / segments) * Math.PI * 2;
-                const cos = Math.cos(angle), sin = Math.sin(angle);
-                const u = i / segments;
-                verts.push(cos * innerR, 0, sin * innerR);
-                uvs.push(u, 0.0);
-                verts.push(cos * outerR, 0, sin * outerR);
-                uvs.push(u, 1.0);
-            }
-            for (let i = 0; i < segments; i++) {
-                const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
-                indices.push(a, b, c, b, d, c);
-            }
-            geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-            geo.setAttribute('uv',       new THREE.Float32BufferAttribute(uvs,   2));
-            geo.setIndex(indices);
-            geo.computeVertexNormals();
-            return geo;
-        }
-
-        const diskMat = new THREE.ShaderMaterial({
-            vertexShader:   diskVert,
-            fragmentShader: diskFrag,
-            transparent:    true,
-            depthWrite:     false,
-            side:           THREE.DoubleSide,
-            blending:       THREE.AdditiveBlending,
-            uniforms: { uTime: { value: 0.0 } },
-        });
-
-        // Main disk
-        const diskMesh = new THREE.Mesh(buildDiskRing(32, 110, 256), diskMat);
-        bhGroup.add(diskMesh);
-
-        // Secondary thinner bright inner ring for extra detail
-        const innerDiskMat = diskMat.clone();
-        innerDiskMat.uniforms = { uTime: { value: 0.0 } };
-        const innerDisk = new THREE.Mesh(buildDiskRing(29, 48, 256), innerDiskMat);
-        bhGroup.add(innerDisk);
-
-        // -- Gravitational lensing halo: layered glow sprites -----------
-        // These are billboard quads that create the "light bending" look
-        // — stacked soft glows of decreasing size and opacity
-        const haloLayers = [];
-        const haloData = [
-            { radius: 200, opacity: 0.08 },
-            { radius: 130, opacity: 0.14 },
-            { radius: 80,  opacity: 0.20 },
-            { radius: 50,  opacity: 0.28 },
-        ];
-        const haloVert = `
-            varying vec2 vUv;
-            void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }
-        `;
-        const haloFrag = `
-            varying vec2 vUv;
-            uniform float uOpacity;
-            void main() {
-                vec2  c = vUv - 0.5;
-                float d = length(c) * 2.0;
-                // Ring shape: bright band, dark center (simulates lensed light ring)
-                float ring  = smoothstep(1.0, 0.6, d) * smoothstep(0.1, 0.5, d);
-                float glow  = smoothstep(1.0, 0.0, d) * 0.3;
-                float a     = (ring + glow) * uOpacity;
-                gl_FragColor = vec4(vec3(1.0, 0.97, 0.92) * a, a);
-            }
-        `;
-        haloData.forEach(function(h) {
-            const mat = new THREE.ShaderMaterial({
-                vertexShader:  haloVert,
-                fragmentShader: haloFrag,
-                transparent:   true,
-                depthWrite:    false,
-                blending:      THREE.AdditiveBlending,
-                uniforms: { uOpacity: { value: h.opacity } },
-            });
-            const mesh = new THREE.Mesh(new THREE.PlaneGeometry(h.radius * 2, h.radius * 2), mat);
-            mesh.renderOrder = 2;
-            bhGroup.add(mesh);
-            haloLayers.push(mesh);
-        });
-
-        // -- Screen-space star warp overlay (canvas) --------------------
-        // As you get close, we draw radial streaks on the crtCanvas
-        // that simulate stars being pulled toward the BH on screen.
-        // This gives the "gravitational lensing" look without GLSL reprojection.
-        const warpCanvas  = document.createElement('canvas');
-        warpCanvas.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:790;opacity:0;';
-        document.body.appendChild(warpCanvas);
-
-        // -- Vignette overlay -------------------------------------------
-        const vigEl = document.createElement('div');
-        vigEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:800;background:radial-gradient(ellipse at center,transparent 20%,#000 100%);opacity:0;transition:opacity 0.1s;';
-        document.body.appendChild(vigEl);
-        const lensEl = document.createElement('div');
-        lensEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:799;opacity:0;';
-        document.body.appendChild(lensEl);
-
-        let bhTime = 0;
-
-        window._bhAnimate = function(delta, now) {
-            bhTime += delta;
-
-            const inFlight = appState === 'UNDOCKED';
-            if (!inFlight) {
-                bhGroup.visible      = false;
-                warpCanvas.style.opacity = '0';
-                vigEl.style.opacity      = '0';
-                document.body.style.filter = '';
-                return;
-            }
-            bhGroup.visible = true;
-
-            // Animate disk shaders
-            diskMat.uniforms.uTime.value       = bhTime;
-            innerDiskMat.uniforms.uTime.value  = bhTime;
-
-            // Billboard halos to always face camera
-            haloLayers.forEach(function(h) { h.quaternion.copy(cameraA.quaternion); });
-            photonRing.rotation.x = Math.PI / 2;
-
-            // Disk slight tilt toward camera for visibility
-            const camToBH = BH_POS.clone().sub(cameraA.position).normalize();
-            diskMesh.lookAt(diskMesh.position.clone().add(camToBH));
-            diskMesh.rotateX(Math.PI / 2);
-            innerDisk.lookAt(innerDisk.position.clone().add(camToBH));
-            innerDisk.rotateX(Math.PI / 2);
-
-            const dist = cameraA.position.distanceTo(BH_POS);
-
-            // Proximity vignette
-            if (dist < BH_PULL_START) {
-                const t = 1 - (dist / BH_PULL_START);
-                vigEl.style.opacity = String(Math.pow(t, 1.5) * 0.9);
-            } else {
-                vigEl.style.opacity = '0';
-            }
-            lensEl.style.opacity = '0';
-
-            // Screen-space warp canvas — radial streak effect near BH
-            if (dist < 800) {
-                const w = window.innerWidth, h = window.innerHeight;
-                if (warpCanvas.width !== w || warpCanvas.height !== h) {
-                    warpCanvas.width = w; warpCanvas.height = h;
-                }
-                const ctx  = warpCanvas.getContext('2d');
-                const prox = Math.max(0, 1 - dist / 800);
-
-                // Project BH world position to screen
-                const bhScreen = BH_POS.clone().project(cameraA);
-                const sx = (bhScreen.x * 0.5 + 0.5) * w;
-                const sy = (-bhScreen.y * 0.5 + 0.5) * h;
-
-                ctx.clearRect(0, 0, w, h);
-
-                // Only draw if BH is on screen
-                if (bhScreen.z < 1.0) {
-                    const numStreaks = Math.floor(prox * 80);
-                    const maxLen     = prox * w * 0.35;
-                    ctx.save();
-                    ctx.globalCompositeOperation = 'lighter';
-                    for (let i = 0; i < numStreaks; i++) {
-                        const angle  = Math.random() * Math.PI * 2;
-                        const startR = (0.15 + Math.random() * 0.5) * w;
-                        const endR   = startR * (0.3 + Math.random() * 0.3);
-                        const x1 = sx + Math.cos(angle) * startR;
-                        const y1 = sy + Math.sin(angle) * startR;
-                        const x2 = sx + Math.cos(angle) * endR;
-                        const y2 = sy + Math.sin(angle) * endR;
-                        const alpha = (0.03 + Math.random() * 0.08) * prox;
-                        const warm  = Math.random() > 0.6;
-                        ctx.strokeStyle = warm
-                            ? 'rgba(255,230,180,' + alpha + ')'
-                            : 'rgba(220,230,255,' + alpha + ')';
-                        ctx.lineWidth = 0.5 + Math.random() * 1.0;
-                        ctx.beginPath();
-                        ctx.moveTo(x1, y1);
-                        ctx.lineTo(x2, y2);
-                        ctx.stroke();
-                    }
-                    ctx.restore();
-                }
-                warpCanvas.style.opacity = String(prox * 0.85);
-            } else {
-                warpCanvas.style.opacity = '0';
-            }
-
-            document.body.style.filter = '';
-
-            // Swallow trigger
-            if (bhState === 'idle' && dist < BH_SWALLOW) {
-                bhState = 'swallowed';
-                warpCanvas.style.opacity = '0';
-                vigEl.style.opacity = '0';
-                triggerTunnel();
-            }
-        };
-
-        window._bhState = () => bhState;
-
-        function ringBell() {
-            try {
-                const actx = new (window.AudioContext || window.webkitAudioContext)();
-                [[440,1],[880,0.6],[1320,0.3],[1760,0.15],[2200,0.08]].forEach(function(hm) {
-                    const osc = actx.createOscillator(), gain = actx.createGain();
-                    osc.connect(gain); gain.connect(actx.destination);
-                    osc.frequency.value = hm[0]; osc.type = 'sine';
-                    gain.gain.setValueAtTime(hm[1]*0.4, actx.currentTime);
-                    gain.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime+3.5);
-                    osc.start(actx.currentTime); osc.stop(actx.currentTime+3.5);
-                });
-            } catch(e) {}
-        }
-
-        function triggerTunnel() {
-            if (document.pointerLockElement) document.exitPointerLock();
-            showFlightHUD(false);
-            const scene = document.createElement('div');
-            scene.style.cssText = 'position:fixed;inset:0;z-index:5000;background:#000;perspective:350px;perspective-origin:50% 50%;overflow:hidden;opacity:0;';
-            document.body.appendChild(scene);
-            const ringEls = [], partEls = [];
-            for (let i = 0; i < 60; i++) {
-                const ring = document.createElement('div');
-                const depth = -(i/60)*4000, hue = 215+(i/60)*45;
-                ring.style.cssText = 'position:absolute;width:180vmin;height:180vmin;left:50%;top:50%;transform:translate(-50%,-50%) translateZ('+depth+'px);border-radius:50%;border:2px solid hsla('+hue+',80%,65%,0.4);box-shadow:0 0 18px 3px hsla('+hue+',90%,70%,0.2),inset 0 0 18px 3px hsla('+hue+',90%,70%,0.08);pointer-events:none;';
-                scene.appendChild(ring); ring._z=depth; ring._hue=hue; ringEls.push(ring);
-            }
-            for (let i = 0; i < 100; i++) {
-                const p = document.createElement('div');
-                const angle=Math.random()*360, radius=28+Math.random()*32, depth=-Math.random()*4000, len=15+Math.random()*50;
-                p.style.cssText = 'position:absolute;left:50%;top:50%;width:1px;height:'+len+'px;background:linear-gradient(rgba(160,140,255,0.9),transparent);transform-origin:top center;transform:translate(-50%,-50%) translateZ('+depth+'px) rotate('+angle+'deg) translateY(-'+radius+'vmin);pointer-events:none;opacity:0.5;';
-                scene.appendChild(p); p._z=depth; p._angle=angle; p._radius=radius; p._speed=1+Math.random()*2; partEls.push(p);
-            }
-            let elapsed=0, lastT=performance.now(), done=false;
-            function animTunnel(now) {
-                if(done)return; requestAnimationFrame(animTunnel);
-                const dt=Math.min((now-lastT)/1000,0.05); lastT=now; elapsed+=dt;
-                const spd=300+elapsed*200;
-                ringEls.forEach(function(r){
-                    r._z+=spd*dt; if(r._z>300)r._z-=4300;
-                    const prox=Math.max(0,Math.min(1,(r._z+4000)/4000)), a=0.08+prox*0.85;
-                    r.style.transform='translate(-50%,-50%) translateZ('+r._z+'px)';
-                    r.style.borderColor='hsla('+r._hue+',80%,65%,'+a+')';
-                    r.style.boxShadow='0 0 18px 3px hsla('+r._hue+',90%,70%,'+(a*0.35)+'),inset 0 0 18px 3px hsla('+r._hue+',90%,70%,'+(a*0.12)+')';
-                });
-                partEls.forEach(function(p){
-                    p._z+=p._speed*spd*dt*0.5; if(p._z>300){p._z-=4300;p._angle=Math.random()*360;}
-                    p.style.transform='translate(-50%,-50%) translateZ('+p._z+'px) rotate('+p._angle+'deg) translateY(-'+p._radius+'vmin)';
-                });
-                if(elapsed>8&&!done){done=true;doWhiteFlash(scene);}
-            }
-            gsap.to(scene,{opacity:1,duration:0.5,onComplete:function(){
-                vigEl.style.opacity='0'; requestAnimationFrame(animTunnel);
-            }});
-        }
-
-        function doWhiteFlash(scene) {
-            const f=document.createElement('div'); f.style.cssText='position:absolute;inset:0;background:#fff;opacity:0;z-index:10;pointer-events:none;';
-            scene.appendChild(f); gsap.to(f,{opacity:1,duration:0.5,onComplete:function(){enterWhiteRoom(scene);}});
-        }
-
-        function enterWhiteRoom(tunnelScene) {
-            const wrR=new THREE.WebGLRenderer({antialias:true});
-            wrR.setSize(window.innerWidth,window.innerHeight); wrR.setPixelRatio(Math.min(window.devicePixelRatio,2));
-            wrR.setClearColor(0xffffff,1); wrR.domElement.style.cssText='position:fixed;inset:0;z-index:6000;opacity:0;';
-            document.body.appendChild(wrR.domElement);
-            const wrS=new THREE.Scene(); wrS.background=new THREE.Color(0xffffff);
-            const wrC=new THREE.PerspectiveCamera(70,window.innerWidth/window.innerHeight,0.1,80);
-            wrC.position.set(0,1.75,10);
-            wrS.add(new THREE.AmbientLight(0xffffff,3));
-            const wm=new THREE.MeshBasicMaterial({color:0xffffff}), fm=new THREE.MeshBasicMaterial({color:0xf2f2f2});
-            const fl=new THREE.Mesh(new THREE.PlaneGeometry(28,28),fm); fl.rotation.x=-Math.PI/2; wrS.add(fl);
-            const cl=new THREE.Mesh(new THREE.PlaneGeometry(28,28),wm); cl.rotation.x=Math.PI/2; cl.position.y=8; wrS.add(cl);
-            [[[0,4,-14],[0,0,0]],[[0,4,14],[0,Math.PI,0]],[[-14,4,0],[0,Math.PI/2,0]],[[14,4,0],[0,-Math.PI/2,0]]].forEach(function(w){
-                const m=new THREE.Mesh(new THREE.PlaneGeometry(28,8),wm); m.position.set(w[0][0],w[0][1],w[0][2]); m.rotation.set(w[1][0],w[1][1],w[1][2]); wrS.add(m);
-            });
-            wrS.add(new THREE.GridHelper(28,14,0xdddddd,0xe8e8e8));
-            const bg=new THREE.Group(); bg.position.set(0,0,-4);
-            const bM=new THREE.MeshStandardMaterial({color:0x111111,roughness:0.3,metalness:0.85});
-            const sM=new THREE.MeshStandardMaterial({color:0xe0e0e0,metalness:0.98,roughness:0.02});
-            const ba=new THREE.Mesh(new THREE.CylinderGeometry(0.58,0.62,0.14,48),bM); ba.position.y=0.07; bg.add(ba);
-            const ri=new THREE.Mesh(new THREE.TorusGeometry(0.58,0.04,12,48),new THREE.MeshStandardMaterial({color:0x333333,roughness:0.5,metalness:0.7})); ri.rotation.x=Math.PI/2; ri.position.y=0.09; bg.add(ri);
-            const dm=new THREE.Mesh(new THREE.SphereGeometry(0.48,64,64,0,Math.PI*2,0,Math.PI*0.58),sM); dm.position.y=0.16; bg.add(dm);
-            const st=new THREE.Mesh(new THREE.CylinderGeometry(0.035,0.04,0.25,16),sM); st.position.y=0.78; bg.add(st);
-            const nu=new THREE.Mesh(new THREE.CylinderGeometry(0.055,0.055,0.04,6),sM); nu.position.y=0.88; bg.add(nu);
-            const bt=new THREE.Mesh(new THREE.SphereGeometry(0.065,16,16),sM); bt.position.y=0.93; bg.add(bt);
-            wrS.add(bg);
-            const wrE=new THREE.Euler(0,0,0,'YXZ'); wrC.quaternion.setFromEuler(wrE);
-            const wrK={w:false,a:false,s:false,d:false};
-            let wrL=false, bRing=false;
-            function onK(e,v){const k=e.key.toLowerCase();if(k in wrK)wrK[k]=v;}
-            document.addEventListener('keydown',function(e){onK(e,true);});
-            document.addEventListener('keyup',function(e){onK(e,false);});
-            document.addEventListener('pointerlockchange',function(){wrL=document.pointerLockElement===wrR.domElement;});
-            document.addEventListener('mousemove',function(e){
-                if(!wrL)return; wrE.y-=e.movementX*0.002;
-                wrE.x=Math.max(-1.3,Math.min(1.3,wrE.x-e.movementY*0.002));
-                wrC.quaternion.setFromEuler(wrE);
-            });
-            const xh=document.createElement('div'); xh.style.cssText='position:fixed;top:50%;left:50%;width:16px;height:16px;transform:translate(-50%,-50%);z-index:7000;pointer-events:none;'; xh.innerHTML='<div style="position:absolute;top:50%;left:0;right:0;height:1px;background:rgba(0,0,0,0.3);transform:translateY(-50%);"></div><div style="position:absolute;left:50%;top:0;bottom:0;width:1px;background:rgba(0,0,0,0.3);transform:translateX(-50%);"></div>'; document.body.appendChild(xh);
-            const hn=document.createElement('div'); hn.style.cssText='position:fixed;bottom:80px;left:50%;transform:translateX(-50%);z-index:7000;color:rgba(0,0,0,0.35);font-family:Georgia,serif;font-size:13px;letter-spacing:0.12em;pointer-events:none;opacity:0;transition:opacity 0.4s;'; hn.textContent='Click to ring'; document.body.appendChild(hn);
-            wrR.domElement.addEventListener('click',function(){
-                if(!wrL){wrR.domElement.requestPointerLock();return;}
-                if(bRing)return;
-                const rc=new THREE.Raycaster(); rc.setFromCamera(new THREE.Vector2(0,0),wrC);
-                const hc=rc.intersectObjects(bg.children,true);
-                if(hc.length>0&&hc[0].distance<5)doRingExit();
-            });
-            function doRingExit(){
-                bRing=true; ringBell(); hn.style.opacity='0'; xh.remove();
-                let wt=0;
-                function wb(){
-                    wt+=0.016; bg.rotation.z=Math.sin(wt*18)*Math.exp(-wt*3)*0.3;
-                    if(wt<1.5){requestAnimationFrame(wb);return;}
-                    bg.rotation.z=0;
-                    const fd=document.createElement('div'); fd.style.cssText='position:fixed;inset:0;z-index:8000;background:#fff;opacity:0;'; document.body.appendChild(fd);
-                    gsap.to(fd,{opacity:1,duration:1.5,onComplete:function(){
-                        cancelAnimationFrame(wrAF);
-                        if(document.pointerLockElement)document.exitPointerLock();
-                        document.removeEventListener('keydown',onK); document.removeEventListener('keyup',onK);
-                        wrR.dispose(); wrR.domElement.remove(); hn.remove(); fd.remove();
-                        if(tunnelScene&&tunnelScene.parentNode)tunnelScene.remove();
-                        endSequence();
-                    }});
-                }
-                requestAnimationFrame(wb);
-            }
-            let wrAF, wrLT=performance.now();
-            function wrLoop(now){
-                wrAF=requestAnimationFrame(wrLoop); const dt=Math.min((now-wrLT)/1000,0.05); wrLT=now;
-                if(!bRing&&wrL){
-                    const yaw=wrE.y;
-                    const fw=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
-                    const rg=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw));
-                    const sp=5;
-                    if(wrK.w)wrC.position.addScaledVector(fw,sp*dt);
-                    if(wrK.s)wrC.position.addScaledVector(fw,-sp*dt);
-                    if(wrK.a)wrC.position.addScaledVector(rg,-sp*dt);
-                    if(wrK.d)wrC.position.addScaledVector(rg,sp*dt);
-                    wrC.position.x=Math.max(-12,Math.min(12,wrC.position.x));
-                    wrC.position.z=Math.max(-12,Math.min(12,wrC.position.z));
-                    wrC.position.y=1.75;
-                    hn.style.opacity=wrC.position.distanceTo(bg.position)<5?'1':'0';
-                }
-                wrR.render(wrS,wrC);
-            }
-            gsap.to(wrR.domElement,{opacity:1,duration:0.5,onComplete:function(){
-                if(tunnelScene&&tunnelScene.parentNode)tunnelScene.remove();
-                wrR.domElement.requestPointerLock();
-            }});
-            requestAnimationFrame(wrLoop);
-        }
-
-        function endSequence() {
-            bhState='idle';
-            cameraA.position.set(menuPos.x,menuPos.y,menuPos.z);
-            cameraA.lookAt(0,0,0);
-            flightEuler.setFromQuaternion(cameraA.quaternion,'YXZ');
-            vigEl.style.opacity='0';
-            lensEl.style.opacity='0';
-            document.body.style.filter='';
-            flightActive=true;
-            showFlightHUD(true);
-            canvas.requestPointerLock();
-        }
-
-    })();
-
-    // =========================================================
-    // SUN
-    // =========================================================
-    (function buildSun() {
-        const SUN_POS = new THREE.Vector3(-3000, 600, -800);
-        window._SUN_POS = SUN_POS;
-
-        // Core sphere
-        const sunGeo = new THREE.SphereGeometry(180, 64, 64);
-        const sunMat = new THREE.ShaderMaterial({
-            uniforms: { uTime: { value: 0 } },
-            vertexShader: `
-                varying vec3 vNormal; varying vec2 vUv;
-                void main() { vNormal=normal; vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }
-            `,
-            fragmentShader: `
-                precision highp float;
-                varying vec3 vNormal; varying vec2 vUv; uniform float uTime;
-                float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-                float noise(vec2 p){
-                    vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
-                    return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x),u.y);
-                }
-                float fbm(vec2 p){ return noise(p)*0.5+noise(p*2.1)*0.25+noise(p*4.3)*0.125+noise(p*8.7)*0.0625; }
-                void main() {
-                    vec2 p   = vUv*4.0 + vec2(uTime*0.012, uTime*0.008);
-                    float n  = fbm(p);
-                    float n2 = fbm(p*1.8 + vec2(3.1,1.7) + uTime*0.006);
-                    float spot = smoothstep(0.62, 0.55, n2) * 0.35;
-                    vec3 col = mix(vec3(1.00,0.97,0.85), vec3(1.00,0.72,0.20), n*0.5);
-                    col      = mix(col, vec3(0.90,0.40,0.05), spot);
-                    float limb = 1.0 - clamp(dot(vNormal, vec3(0,0,1)), 0.0, 1.0);
-                    col = mix(col, vec3(0.80,0.30,0.02), pow(limb,2.5)*0.6);
-                    gl_FragColor = vec4(col, 1.0);
-                }
-            `,
-        });
-        const sunMesh = new THREE.Mesh(sunGeo, sunMat);
-        sunMesh.position.copy(SUN_POS);
-        sunMesh.visible = false;
-        sceneA.add(sunMesh);
-
-        // Corona glow layers
-        const coronaData = [
-            { scale:1.18, opacity:0.55 },
-            { scale:1.40, opacity:0.28 },
-            { scale:1.80, opacity:0.13 },
-            { scale:2.60, opacity:0.06 },
-        ];
-        const coronaMeshes = [];
-        const coronaVert = `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`;
-        const coronaFrag = `
-            precision highp float;
-            varying vec2 vUv; uniform float uOpacity; uniform float uTime;
-            float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-            float noise(vec2 p){
-                vec2 i=floor(p),f=fract(p),u=f*f*(3.0-2.0*f);
-                return mix(mix(hash(i),hash(i+vec2(1,0)),u.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),u.x),u.y);
-            }
-            void main(){
-                vec2 c=vUv-0.5; float d=length(c);
-                float base=smoothstep(0.5,0.0,d);
-                float angle=atan(c.y,c.x);
-                float ray=noise(vec2(angle*3.0, uTime*0.04))*0.3+0.7;
-                float a=base*base*ray*uOpacity;
-                vec3 col=mix(vec3(1.0,0.75,0.25),vec3(1.0,0.95,0.70),base);
-                gl_FragColor=vec4(col*a,a);
-            }
-        `;
-        coronaData.forEach(function(c) {
-            const mat = new THREE.ShaderMaterial({
-                vertexShader: coronaVert, fragmentShader: coronaFrag,
-                transparent:true, depthWrite:false, blending:THREE.AdditiveBlending,
-                uniforms:{ uOpacity:{value:c.opacity}, uTime:{value:0} },
-            });
-            const r = 180 * c.scale;
-            const mesh = new THREE.Mesh(new THREE.PlaneGeometry(r*2,r*2), mat);
-            mesh.position.copy(SUN_POS);
-            mesh.visible = false;
-            sceneA.add(mesh);
-            coronaMeshes.push(mesh);
-        });
-
-        // Lens flare streak
-        const flareMat = new THREE.ShaderMaterial({
-            transparent:true, depthWrite:false, blending:THREE.AdditiveBlending,
-            uniforms:{ uOpacity:{value:1.0} },
-            vertexShader: coronaVert,
-            fragmentShader:`
-                precision highp float;
-                varying vec2 vUv; uniform float uOpacity;
-                void main(){
-                    float x=abs(vUv.x-0.5)*2.0, y=abs(vUv.y-0.5)*2.0;
-                    float a=smoothstep(1.0,0.0,x)*smoothstep(1.0,0.0,y*6.0);
-                    a=a*a*uOpacity;
-                    gl_FragColor=vec4(vec3(1.0,0.90,0.60)*a,a);
-                }
-            `,
-        });
-        const flareMesh = new THREE.Mesh(new THREE.PlaneGeometry(1400,18), flareMat);
-        flareMesh.position.copy(SUN_POS);
-        flareMesh.visible = false;
-        sceneA.add(flareMesh);
-
-        // Point light so planets catch sun illumination
-        const sunLight = new THREE.PointLight(0xfff4e0, 1.4, 14000);
-        sunLight.position.copy(SUN_POS);
-        sceneA.add(sunLight);
-
-        let sunTime = 0;
-        window._sunAnimate = function(delta) {
-            sunTime += delta;
-            const inFlight = appState === 'UNDOCKED';
-            sunMesh.visible = inFlight;
-            flareMesh.visible = inFlight;
-            coronaMeshes.forEach(function(m) { m.visible = inFlight; });
-            if (!inFlight) return;
-
-            sunMat.uniforms.uTime.value = sunTime;
-            coronaMeshes.forEach(function(m) {
-                m.quaternion.copy(cameraA.quaternion);
-                m.material.uniforms.uTime.value = sunTime;
-            });
-            flareMesh.quaternion.copy(cameraA.quaternion);
-
-            // Flare only visible when looking near the sun
-            const toSun   = SUN_POS.clone().sub(cameraA.position).normalize();
-            const forward = new THREE.Vector3(0,0,-1).applyQuaternion(cameraA.quaternion);
-            const dot     = toSun.dot(forward);
-            flareMat.uniforms.uOpacity.value = Math.max(0, (dot - 0.92) / 0.08) * 0.6;
-        };
-    })();
-
-    // =========================================================
-    // PLANETS -- Procedural solar system in sceneA
-    // =========================================================
-    (function buildPlanets() {
-
-        // Each planet: position, radius, and shader style
-        const PLANET_DEFS = [
-            // Gas giant — deep to the left of BH approach
-            {
-                pos:    new THREE.Vector3(-1200, 120, 1400),
-                radius: 90,
-                type:   'gas',
-                hue:    { band1: [0.55, 0.38, 0.18], band2: [0.72, 0.55, 0.30], band3: [0.40, 0.25, 0.10] },
-                rings:  true,
-            },
-            // Icy blue-white planet — far upper right
-            {
-                pos:    new THREE.Vector3(900, 300, 2400),
-                radius: 55,
-                type:   'ice',
-                hue:    { base: [0.55, 0.72, 0.90], accent: [0.85, 0.93, 1.00] },
-                rings:  false,
-            },
-            // Rocky red-brown — close, lower left
-            {
-                pos:    new THREE.Vector3(-600, -200, 900),
-                radius: 38,
-                type:   'rock',
-                hue:    { base: [0.38, 0.18, 0.10], crack: [0.22, 0.10, 0.06], bright: [0.60, 0.35, 0.20] },
-                rings:  false,
-            },
-            // Lush green-blue — far right, above the plane
-            {
-                pos:    new THREE.Vector3(1800, 80, 1100),
-                radius: 65,
-                type:   'lush',
-                hue:    { ocean: [0.08, 0.22, 0.55], land: [0.12, 0.38, 0.15], cloud: [0.88, 0.91, 0.95] },
-                rings:  false,
-            },
-            // Tiny hot ember — near the BH, very small
-            {
-                pos:    new THREE.Vector3(200, -60, 1500),
-                radius: 22,
-                type:   'ember',
-                hue:    { hot: [1.00, 0.45, 0.05], dark: [0.18, 0.05, 0.01] },
-                rings:  false,
-            },
-        ];
-
-        // Light direction from sun position (set after sun is built)
-        const SUN_DIR = window._SUN_POS
-            ? new THREE.Vector3().subVectors(new THREE.Vector3(0,0,0), window._SUN_POS).normalize().negate()
-            : new THREE.Vector3(1,1,-0.5).normalize();
-
-        // Shared vertex shader for all planets
-        const planetVert = `
-            varying vec2 vUv;
-            varying vec3 vNormal;
-            varying vec3 vWorldPos;
-            void main() {
-                vUv       = uv;
-                vNormal   = normalize(normalMatrix * normal);
-                vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-            }
-        `;
-
-        // Noise helpers used by all planet shaders
-        const noiseGLSL = `
-            float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-            float hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-            float noise2(vec2 p) {
-                vec2 i = floor(p), f = fract(p), u = f*f*(3.0-2.0*f);
-                return mix(mix(hash(i), hash(i+vec2(1,0)), u.x),
-                           mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), u.x), u.y);
-            }
-            float noise3(vec3 p) {
-                vec3 i = floor(p), f = fract(p), u = f*f*(3.0-2.0*f);
-                return mix(mix(mix(hash3(i),           hash3(i+vec3(1,0,0)), u.x),
-                               mix(hash3(i+vec3(0,1,0)), hash3(i+vec3(1,1,0)), u.x), u.y),
-                           mix(mix(hash3(i+vec3(0,0,1)), hash3(i+vec3(1,0,1)), u.x),
-                               mix(hash3(i+vec3(0,1,1)), hash3(i+vec3(1,1,1)), u.x), u.y), u.z);
-            }
-            float fbm3(vec3 p) {
-                return noise3(p)*0.5 + noise3(p*2.1+vec3(3.1,1.7,2.3))*0.25
-                     + noise3(p*4.3+vec3(1.2,5.6,3.4))*0.125
-                     + noise3(p*8.7+vec3(7.1,2.3,4.8))*0.0625
-                     + noise3(p*17.3+vec3(4.4,8.1,2.9))*0.03125
-                     + noise3(p*34.1+vec3(9.2,3.7,6.1))*0.015625;
-            }
-        `;
-
-        // ── Gas giant shader ─────────────────────────────────────────────
-        function makeGasMat(def) {
-            const b1 = def.hue.band1, b2 = def.hue.band2, b3 = def.hue.band3;
-            return new THREE.ShaderMaterial({
-                uniforms: { uTime: { value: 0 }, uLight: { value: SUN_DIR.clone() } },
-                vertexShader: planetVert,
-                fragmentShader: `
-                    precision highp float;
-                    varying vec2 vUv; varying vec3 vNormal; varying vec3 vWorldPos;
-                    uniform float uTime; uniform vec3 uLight;
-                    ${noiseGLSL}
-                    void main() {
-                        vec3 p = vWorldPos * 0.012;
-                        // Horizontal bands with turbulence
-                        float lat   = vUv.y;
-                        float turb  = fbm3(vec3(p.x + uTime*0.01, p.y*3.0, p.z + uTime*0.005)) * 0.18;
-                        float band  = fract(lat * 7.0 + turb);
-                        float band2 = fract(lat * 3.0 - turb * 0.5);
-                        vec3 col = mix(vec3(${b1}), vec3(${b2}), smoothstep(0.3, 0.7, band));
-                        col      = mix(col, vec3(${b3}), smoothstep(0.6, 0.9, band2) * 0.6);
-                        // Storm spot
-                        vec2 storm = vec2(0.35, 0.55);
-                        float sd = length(vec2(vUv.x - storm.x, (vUv.y - storm.y)*2.0));
-                        col = mix(col, vec3(${b1[0]+0.1}, ${b1[1]+0.08}, ${b1[2]+0.05}), smoothstep(0.12, 0.0, sd));
-                        // Lighting
-                        float diff = clamp(dot(vNormal, uLight), 0.0, 1.0);
-                        col *= 0.18 + diff * 0.85;
-                        // Atmosphere rim
-                        float rim = 1.0 - clamp(dot(vNormal, vec3(0,0,1)), 0.0, 1.0);
-                        col += vec3(${b2[0]*0.4}, ${b2[1]*0.4}, ${b2[2]*0.3}) * pow(rim, 3.0) * 0.6;
-                        gl_FragColor = vec4(col, 1.0);
-                    }
-                `,
-            });
-        }
-
-        // ── Ice planet shader ────────────────────────────────────────────
-        function makeIceMat(def) {
-            const base = def.hue.base, acc = def.hue.accent;
-            return new THREE.ShaderMaterial({
-                uniforms: { uTime: { value: 0 }, uLight: { value: SUN_DIR.clone() } },
-                vertexShader: planetVert,
-                fragmentShader: `
-                    precision highp float;
-                    varying vec2 vUv; varying vec3 vNormal; varying vec3 vWorldPos;
-                    uniform float uTime; uniform vec3 uLight;
-                    ${noiseGLSL}
-                    void main() {
-                        vec3 p = vWorldPos * 0.018;
-                        float cracks = fbm3(p * 2.0);
-                        float polar  = pow(abs(vUv.y - 0.5) * 2.0, 1.5);
-                        vec3 col = mix(vec3(${base}), vec3(${acc}), clamp(cracks + polar * 0.8, 0.0, 1.0));
-                        // Crack lines
-                        float crackLine = smoothstep(0.55, 0.45, noise3(p * 5.0));
-                        col = mix(col, vec3(0.3, 0.45, 0.65), crackLine * 0.4);
-                        float diff = clamp(dot(vNormal, uLight), 0.0, 1.0);
-                        col *= 0.25 + diff * 0.80;
-                        float rim = 1.0 - clamp(dot(vNormal, vec3(0,0,1)), 0.0, 1.0);
-                        col += vec3(0.7, 0.88, 1.0) * pow(rim, 2.5) * 0.5;
-                        gl_FragColor = vec4(col, 1.0);
-                    }
-                `,
-            });
-        }
-
-        // ── Rocky planet shader ──────────────────────────────────────────
-        function makeRockMat(def) {
-            const base = def.hue.base, crack = def.hue.crack, bright = def.hue.bright;
-            return new THREE.ShaderMaterial({
-                uniforms: { uTime: { value: 0 }, uLight: { value: SUN_DIR.clone() } },
-                vertexShader: planetVert,
-                fragmentShader: `
-                    precision highp float;
-                    varying vec2 vUv; varying vec3 vNormal; varying vec3 vWorldPos;
-                    uniform float uTime; uniform vec3 uLight;
-                    ${noiseGLSL}
-                    void main() {
-                        vec3 p = vWorldPos * 0.020;
-                        float n1 = fbm3(p);
-                        float n2 = fbm3(p * 3.0 + vec3(5.1));
-                        vec3 col = mix(vec3(${crack}), vec3(${base}), smoothstep(0.3, 0.7, n1));
-                        col      = mix(col, vec3(${bright}), smoothstep(0.65, 0.85, n2) * 0.5);
-                        // Craters: circular dips in noise
-                        for (int i = 0; i < 5; i++) {
-                            vec3 co = vec3(float(i)*1.37+0.5, float(i)*0.71+0.3, float(i)*1.91+0.1);
-                            float cd = length(fract(p + co) - 0.5);
-                            col = mix(col, vec3(${crack}), smoothstep(0.22, 0.18, cd) * 0.7);
-                            col = mix(col, vec3(${bright}), smoothstep(0.18, 0.16, cd) * 0.4);
-                        }
-                        float diff = clamp(dot(vNormal, uLight), 0.0, 1.0);
-                        col *= 0.12 + diff * 0.90;
-                        float rim = 1.0 - clamp(dot(vNormal, vec3(0,0,1)), 0.0, 1.0);
-                        col += vec3(${base[0]*0.5}, ${base[1]*0.3}, ${base[2]*0.2}) * pow(rim, 4.0) * 0.3;
-                        gl_FragColor = vec4(col, 1.0);
-                    }
-                `,
-            });
-        }
-
-        // ── Lush planet shader ───────────────────────────────────────────
-        function makeLushMat(def) {
-            const oc = def.hue.ocean, la = def.hue.land, cl = def.hue.cloud;
-            return new THREE.ShaderMaterial({
-                uniforms: { uTime: { value: 0 }, uLight: { value: SUN_DIR.clone() } },
-                vertexShader: planetVert,
-                fragmentShader: `
-                    precision highp float;
-                    varying vec2 vUv; varying vec3 vNormal; varying vec3 vWorldPos;
-                    uniform float uTime; uniform vec3 uLight;
-                    ${noiseGLSL}
-                    void main() {
-                        vec3 p = vWorldPos * 0.014;
-                        float continent = fbm3(p);
-                        float cloudN    = fbm3(p * 1.8 + vec3(uTime*0.003, 0.0, uTime*0.002));
-                        // Ocean vs land
-                        vec3 col = mix(vec3(${oc}), vec3(${la}), smoothstep(0.42, 0.55, continent));
-                        // Snow caps at poles
-                        float polar = pow(abs(vUv.y - 0.5) * 2.0, 3.5);
-                        col = mix(col, vec3(0.92, 0.95, 0.98), smoothstep(0.5, 0.9, polar));
-                        // Cloud layer
-                        float clouds = smoothstep(0.52, 0.65, cloudN);
-                        col = mix(col, vec3(${cl}), clouds * 0.75);
-                        float diff = clamp(dot(vNormal, uLight), 0.0, 1.0);
-                        col *= 0.15 + diff * 0.88;
-                        // Blue atmosphere rim
-                        float rim = 1.0 - clamp(dot(vNormal, vec3(0,0,1)), 0.0, 1.0);
-                        col += vec3(0.15, 0.40, 0.90) * pow(rim, 2.0) * 0.65;
-                        gl_FragColor = vec4(col, 1.0);
-                    }
-                `,
-            });
-        }
-
-        // ── Ember planet shader ──────────────────────────────────────────
-        function makeEmberMat(def) {
-            const hot = def.hue.hot, dark = def.hue.dark;
-            return new THREE.ShaderMaterial({
-                uniforms: { uTime: { value: 0 }, uLight: { value: SUN_DIR.clone() } },
-                vertexShader: planetVert,
-                fragmentShader: `
-                    precision highp float;
-                    varying vec2 vUv; varying vec3 vNormal; varying vec3 vWorldPos;
-                    uniform float uTime; uniform vec3 uLight;
-                    ${noiseGLSL}
-                    void main() {
-                        vec3 p = vWorldPos * 0.030;
-                        float lava = fbm3(p + vec3(uTime*0.008, 0.0, uTime*0.005));
-                        float crust = fbm3(p * 2.5 + vec3(1.3, 2.7, 0.9));
-                        vec3 col = mix(vec3(${dark}), vec3(${hot}), smoothstep(0.35, 0.65, lava));
-                        // Glowing cracks
-                        float crack = smoothstep(0.5, 0.4, crust);
-                        col = mix(col, vec3(1.0, 0.75, 0.1), crack * 0.8);
-                        // Self-illuminated — doesn't need much external light
-                        float diff = clamp(dot(vNormal, uLight), 0.0, 1.0);
-                        col *= 0.55 + diff * 0.50;
-                        // Orange glow rim
-                        float rim = 1.0 - clamp(dot(vNormal, vec3(0,0,1)), 0.0, 1.0);
-                        col += vec3(1.0, 0.35, 0.02) * pow(rim, 2.5) * 0.8;
-                        gl_FragColor = vec4(col, 1.0);
-                    }
-                `,
-            });
-        }
-
-        const matMakers = { gas: makeGasMat, ice: makeIceMat, rock: makeRockMat, lush: makeLushMat, ember: makeEmberMat };
-        const planetMeshes = [];
-
-        PLANET_DEFS.forEach(function(def) {
-            const geo = new THREE.SphereGeometry(def.radius, 128, 128);
-            const mat = matMakers[def.type](def);
-            const mesh = new THREE.Mesh(geo, mat);
-            mesh.position.copy(def.pos);
-            mesh.visible = false;
-            sceneA.add(mesh);
-            planetMeshes.push({ mesh, mat, def });
-
-            // Rings for gas giant
-            if (def.rings) {
-                const ringGeo = new THREE.BufferGeometry();
-                const ringVerts = [], ringUVs = [], ringIdx = [];
-                const innerR = def.radius * 1.45, outerR = def.radius * 2.6;
-                const segs = 256;
-                for (let i = 0; i <= segs; i++) {
-                    const angle = (i / segs) * Math.PI * 2;
-                    const cos = Math.cos(angle), sin = Math.sin(angle);
-                    const u = i / segs;
-                    ringVerts.push(cos*innerR, 0, sin*innerR); ringUVs.push(u, 0);
-                    ringVerts.push(cos*outerR, 0, sin*outerR); ringUVs.push(u, 1);
-                }
-                for (let i = 0; i < segs; i++) {
-                    const a = i*2; ringIdx.push(a, a+1, a+2, a+1, a+3, a+2);
-                }
-                ringGeo.setAttribute('position', new THREE.Float32BufferAttribute(ringVerts, 3));
-                ringGeo.setAttribute('uv',       new THREE.Float32BufferAttribute(ringUVs, 2));
-                ringGeo.setIndex(ringIdx);
-                const ringMat = new THREE.ShaderMaterial({
-                    transparent: true, depthWrite: false, side: THREE.DoubleSide,
-                    uniforms: { uTime: { value: 0 } },
-                    vertexShader: `
-                        varying vec2 vUv;
-                        void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }
-                    `,
-                    fragmentShader: `
-                        precision highp float;
-                        varying vec2 vUv; uniform float uTime;
-                        float hash(float n) { return fract(sin(n)*43758.5453); }
-                        void main() {
-                            float r     = vUv.y;
-                            float band  = fract(r * 12.0 + hash(floor(r*12.0)) * 0.3);
-                            float alpha = (0.35 + 0.45 * smoothstep(0.2, 0.8, band))
-                                        * smoothstep(0.0, 0.05, r) * smoothstep(1.0, 0.88, r);
-                            vec3 col = mix(vec3(0.55, 0.45, 0.30), vec3(0.80, 0.70, 0.52), band);
-                            col      = mix(col, vec3(0.92, 0.86, 0.72), smoothstep(0.7, 1.0, band) * 0.5);
-                            gl_FragColor = vec4(col, alpha * 0.72);
-                        }
-                    `,
-                });
-                const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-                ringMesh.rotation.x = Math.PI * 0.18; // slight tilt
-                mesh.add(ringMesh);
-                planetMeshes.push({ mesh: ringMesh, mat: ringMat, def: null });
-            }
-        });
-
-        // Slow rotation for each planet
-        const rotSpeeds = [0.04, 0.07, 0.12, 0.06, 0.18];
-
-        // Planet names
-        const PLANET_NAMES = ['Gorgon Prime', 'Cryos IV', 'Dustfall', 'New Elysium', 'Ember-9'];
-
-        // ── Planet labels (XP-style tooltip HUD) ──────────────────────
-        const labelContainer = document.createElement('div');
-        labelContainer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:850;';
-        document.body.appendChild(labelContainer);
-
-        const planetLabels = PLANET_DEFS.map(function(def, i) {
-            const el = document.createElement('div');
-            el.style.cssText = [
-                'position:absolute',
-                'pointer-events:none',
-                'opacity:0',
-                'transition:opacity 0.4s',
-                'display:flex',
-                'flex-direction:column',
-                'align-items:center',
-                'gap:4px',
-            ].join(';');
-            // Name tag
-            const tag = document.createElement('div');
-            tag.textContent = PLANET_NAMES[i];
-            tag.style.cssText = [
-                'font-family:"Tahoma","Segoe UI",sans-serif',
-                'font-size:11px',
-                'font-weight:bold',
-                'color:#e8f4ff',
-                'background:rgba(0,20,60,0.72)',
-                'border:1px solid rgba(100,160,255,0.45)',
-                'padding:2px 8px',
-                'border-radius:2px',
-                'white-space:nowrap',
-                'letter-spacing:0.05em',
-                'text-shadow:0 0 8px rgba(100,180,255,0.8)',
-            ].join(';');
-            // Distance indicator
-            const dist = document.createElement('div');
-            dist.style.cssText = [
-                'font-family:"Tahoma",sans-serif',
-                'font-size:9px',
-                'color:rgba(160,200,255,0.7)',
-                'letter-spacing:0.08em',
-            ].join(';');
-            // Crosshair dot
-            const dot = document.createElement('div');
-            dot.style.cssText = [
-                'width:4px',
-                'height:4px',
-                'border-radius:50%',
-                'background:rgba(100,180,255,0.6)',
-                'box-shadow:0 0 6px rgba(100,180,255,0.8)',
-            ].join(';');
-            el.appendChild(dot);
-            el.appendChild(tag);
-            el.appendChild(dist);
-            labelContainer.appendChild(el);
-            return { el, dist, def };
-        });
-
-        // ── Moon orbiting the gas giant ────────────────────────────────
-        const gasPlanetMesh = planetMeshes[0].mesh;
-        const moonGeo = new THREE.SphereGeometry(14, 64, 64);
-        const moonMat = new THREE.ShaderMaterial({
-            uniforms: { uTime: { value: 0 }, uLight: { value: SUN_DIR.clone() } },
-            vertexShader: planetVert,
-            fragmentShader: `
-                precision highp float;
-                varying vec2 vUv; varying vec3 vNormal; varying vec3 vWorldPos;
-                uniform float uTime; uniform vec3 uLight;
-                ${noiseGLSL}
-                void main() {
-                    vec3 p = vWorldPos * 0.035;
-                    float n = fbm3(p);
-                    float crater = fbm3(p * 3.0 + vec3(2.1, 5.3, 1.7));
-                    vec3 col = mix(vec3(0.28, 0.26, 0.24), vec3(0.55, 0.52, 0.48), smoothstep(0.35, 0.65, n));
-                    col = mix(col, vec3(0.18, 0.16, 0.14), smoothstep(0.55, 0.45, crater) * 0.6);
-                    float diff = clamp(dot(vNormal, uLight), 0.0, 1.0);
-                    col *= 0.08 + diff * 0.94;
-                    gl_FragColor = vec4(col, 1.0);
-                }
-            `,
-        });
-        const moonMesh = new THREE.Mesh(moonGeo, moonMat);
-        moonMesh.visible = false;
-        sceneA.add(moonMesh);
-        let moonAngle = 0;
-
-        // ── Space ambience audio ───────────────────────────────────────
-        // Low drone that shifts with BH proximity — wired into Three.js audio
-        // We just set up a gain node drone via Web Audio directly
-        let ambienceCtx = null, ambienceDrone = null, ambienceGain = null;
-        let ambienceStarted = false;
-
-        function startSpaceAmbience() {
-            if (ambienceStarted) return;
-            ambienceStarted = true;
-            try {
-                ambienceCtx  = new (window.AudioContext || window.webkitAudioContext)();
-                ambienceGain = ambienceCtx.createGain();
-                ambienceGain.gain.value = 0;
-                ambienceGain.connect(ambienceCtx.destination);
-
-                // Layer 1: deep sub drone
-                const osc1 = ambienceCtx.createOscillator();
-                osc1.type = 'sine'; osc1.frequency.value = 38;
-                const g1 = ambienceCtx.createGain(); g1.gain.value = 0.28;
-                osc1.connect(g1); g1.connect(ambienceGain); osc1.start();
-
-                // Layer 2: mid harmonic
-                const osc2 = ambienceCtx.createOscillator();
-                osc2.type = 'sine'; osc2.frequency.value = 76;
-                const g2 = ambienceCtx.createGain(); g2.gain.value = 0.10;
-                osc2.connect(g2); g2.connect(ambienceGain); osc2.start();
-
-                // Layer 3: very slow LFO wobble on osc1
-                const lfo = ambienceCtx.createOscillator();
-                lfo.frequency.value = 0.08;
-                const lfoGain = ambienceCtx.createGain(); lfoGain.gain.value = 4;
-                lfo.connect(lfoGain); lfoGain.connect(osc1.frequency); lfo.start();
-
-                // Fade in
-                ambienceGain.gain.linearRampToValueAtTime(0.18, ambienceCtx.currentTime + 4);
-                ambienceDrone = osc1;
-                window._ambienceCtx  = ambienceCtx;
-                window._ambienceDrone = osc1;
-                window._ambienceOsc2  = osc2;
-            } catch(e) {}
-        }
-
-        window._planetsAnimate = function(delta, now) {
-            const inFlight = appState === 'UNDOCKED';
-            planetMeshes.forEach(function(p) { p.mesh.visible = inFlight; });
-            moonMesh.visible         = inFlight;
-            labelContainer.style.display = inFlight ? 'block' : 'none';
-            if (!inFlight) return;
-
-            // BH proximity audio — only audible within 1200 units
-            if (window._BH_POS) {
-                const bhDist = cameraA.position.distanceTo(window._BH_POS);
-                if (bhDist < 1200 && !ambienceStarted) startSpaceAmbience();
-                if (ambienceDrone && ambienceGain) {
-                    const t          = Math.max(0, 1 - bhDist / 1200);
-                    const vol        = t * t * 0.45;
-                    const pitchShift = t * 28;
-                    ambienceDrone.frequency.value = 38 + pitchShift;
-                    window._ambienceOsc2.frequency.value = 76 + pitchShift * 2;
-                    ambienceGain.gain.setTargetAtTime(vol, ambienceCtx.currentTime, 0.8);
-                }
-            }
-
-            // Moon orbit around gas giant
-            moonAngle += delta * 0.12;
-            const gasPos = PLANET_DEFS[0].pos;
-            const moonOrbitR = PLANET_DEFS[0].radius * 2.8;
-            moonMesh.position.set(
-                gasPos.x + Math.cos(moonAngle) * moonOrbitR,
-                gasPos.y + Math.sin(moonAngle * 0.3) * 20,
-                gasPos.z + Math.sin(moonAngle) * moonOrbitR
-            );
-            moonMesh.rotation.y += delta * 0.2;
-            moonMat.uniforms.uTime.value = now;
-
-            // Planet rotation + time uniform
-            planetMeshes.forEach(function(p, i) {
-                if (p.def) {
-                    p.mesh.rotation.y += (rotSpeeds[i % rotSpeeds.length] || 0.05) * delta;
-                    if (p.mat.uniforms && p.mat.uniforms.uTime) {
-                        p.mat.uniforms.uTime.value = now;
-                    }
-                }
-            });
-
-            // Planet labels — project to screen
-            const W = window.innerWidth, H = window.innerHeight;
-            planetLabels.forEach(function(lbl, i) {
-                const pos  = PLANET_DEFS[i].pos.clone().project(cameraA);
-                // Behind camera or off screen — hide
-                if (pos.z > 1.0 || Math.abs(pos.x) > 1.2 || Math.abs(pos.y) > 1.2) {
-                    lbl.el.style.opacity = '0';
-                    return;
-                }
-                const sx = (pos.x *  0.5 + 0.5) * W;
-                const sy = (pos.y * -0.5 + 0.5) * H;
-                const camDist = cameraA.position.distanceTo(PLANET_DEFS[i].pos);
-
-                // Fade in when within 2500 units, fade out when very close (inside planet)
-                const fadeIn  = smoothstepJS(2500, 1800, camDist);
-                const fadeOut = smoothstepJS(80, 180, camDist);
-                const opacity = fadeIn * fadeOut;
-
-                lbl.el.style.opacity  = String(opacity);
-                lbl.el.style.left     = (sx - 40) + 'px';
-                lbl.el.style.top      = (sy - PLANET_DEFS[i].radius * 0.3 - 36) + 'px';
-                lbl.dist.textContent  = Math.round(camDist) + ' u';
-            });
-        };
-
-    })();
-
 });
