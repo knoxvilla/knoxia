@@ -404,11 +404,17 @@ function createWindow({ id, title, width, height, x, y, content, iconType, resiz
 
     const desktop = document.getElementById('desktop');
     const dw = desktop.offsetWidth, dh = desktop.offsetHeight;
+    width = Math.min(width, Math.max(220, dw - 12));
+    height = Math.min(height, Math.max(120, dh - 12));
     x = x ?? Math.max(30, Math.floor((dw - width)  / 2) + (windows.length * 24) % 160);
     y = y ?? Math.max(30, Math.floor((dh - height) / 2) + (windows.length * 24) % 120);
+    x = Math.max(0, Math.min(x, dw - width));
+    y = Math.max(0, Math.min(y, dh - height));
 
     const win = el('div', 'xp-window');
     win.dataset.winId = id;
+    win.setAttribute('role', 'dialog');
+    win.setAttribute('aria-label', title);
     win.style.cssText = `width:${width}px;height:${height}px;left:${x}px;top:${y}px;`;
     win.style.zIndex = ++nextZ;
 
@@ -423,6 +429,10 @@ function createWindow({ id, title, width, height, x, y, content, iconType, resiz
     const minBtn   = el('button', 'xp-btn xp-btn-minimize'); minBtn.textContent   = '−';
     const maxBtn   = el('button', 'xp-btn xp-btn-maximize'); maxBtn.textContent   = '□';
     const closeBtn = el('button', 'xp-btn xp-btn-close');    closeBtn.textContent = '✕';
+    [minBtn, maxBtn, closeBtn].forEach(button => { button.type = 'button'; });
+    minBtn.setAttribute('aria-label', `Minimize ${title}`); minBtn.title = 'Minimize';
+    maxBtn.setAttribute('aria-label', `Maximize ${title}`); maxBtn.title = 'Maximize';
+    closeBtn.setAttribute('aria-label', `Close ${title}`); closeBtn.title = 'Close';
     controls.append(minBtn, maxBtn, closeBtn);
     titlebar.append(ico, titleEl, controls);
 
@@ -435,13 +445,19 @@ function createWindow({ id, title, width, height, x, y, content, iconType, resiz
     playUISound('open');
 
     const winObj = { id, el: win, titlebar, body, minimized: false, maximized: false,
-        normalRect: { x, y, w: width, h: height }, title, iconType };
+        normalRect: { x, y, w: width, h: height }, title, iconType,
+        resizable: resizable !== false, motion: null };
     windows.push(winObj);
     focusWindow(id);
     setTimeout(updateTaskbar, 80);
 
     // Make window resizable
-    makeResizable(win, winObj);
+    if (winObj.resizable) makeResizable(win, winObj);
+    else {
+        maxBtn.disabled = true;
+        maxBtn.setAttribute('aria-disabled', 'true');
+        maxBtn.title = 'This window cannot be maximized';
+    }
 
     // Drag
     titlebar.addEventListener('mousedown', (e) => {
@@ -457,15 +473,49 @@ function createWindow({ id, title, width, height, x, y, content, iconType, resiz
         toggleMaximize(id);
     });
 
-    closeBtn.addEventListener('click',   () => closeWindow(id));
-    minBtn.addEventListener('click',     () => minimizeWindow(id));
-    maxBtn.addEventListener('click',     () => toggleMaximize(id));
+    closeBtn.addEventListener('click',   event => { event.stopPropagation(); closeWindow(id); });
+    minBtn.addEventListener('click',     event => { event.stopPropagation(); minimizeWindow(id); });
+    maxBtn.addEventListener('click',     event => { event.stopPropagation(); toggleMaximize(id); });
     win.addEventListener('mousedown',    () => focusWindow(id));
 
     return winObj;
 }
 
+function topVisibleWindow(excludeId = null) {
+    return windows
+        .filter(w => w.id !== excludeId && !w.minimized && !w.el.classList.contains('xp-window-closing'))
+        .sort((a, b) => (Number(a.el.style.zIndex) || 0) - (Number(b.el.style.zIndex) || 0))
+        .at(-1) || null;
+}
+
+function taskbarButtonFor(id) {
+    return document.querySelector(`.taskbar-btn[data-win-id="${CSS.escape(id)}"]`);
+}
+
+function animateWindowTaskbar(w, restoring, onComplete) {
+    w.motion?.cancel();
+    const finish = () => { w.motion = null; onComplete(); };
+    if (settingEnabled('reduce_motion', false) || typeof w.el.animate !== 'function') {
+        finish();
+        return;
+    }
+    const winRect = w.el.getBoundingClientRect();
+    const taskRect = taskbarButtonFor(w.id)?.getBoundingClientRect();
+    const dx = taskRect ? taskRect.left + taskRect.width / 2 - (winRect.left + winRect.width / 2) : 0;
+    const dy = taskRect ? taskRect.top + taskRect.height / 2 - (winRect.top + winRect.height / 2) : window.innerHeight - winRect.bottom;
+    const full = { transform:'translate(0, 0) scale(1)', opacity:1, filter:'none' };
+    const folded = { transform:`translate(${dx}px, ${dy}px) scale(.12)`, opacity:.08, filter:'brightness(1.35)' };
+    w.motion = w.el.animate(restoring ? [folded, full] : [full, folded], {
+        duration: restoring ? 190 : 170,
+        easing: restoring ? 'cubic-bezier(.18,.85,.3,1)' : 'cubic-bezier(.55,.02,.9,.45)',
+        fill:'both',
+    });
+    w.motion.finished.then(finish).catch(() => {});
+}
+
 function focusWindow(id) {
+    const target = windows.find(w => w.id === id);
+    if (!target || target.minimized) return;
     focusedId = id;
     windows.forEach(w => {
         const focused = w.id === id;
@@ -481,13 +531,19 @@ function closeWindow(id) {
     if (idx < 0) return;
     if (id === 'music_player') stopTrack();
     const winEl = windows[idx].el;
+    if (winEl.classList.contains('xp-window-closing')) return;
+    windows[idx].motion?.cancel();
     playUISound('close');
     winEl.classList.add('xp-window-closing');
     setTimeout(() => {
         winEl.remove();
         const i = windows.findIndex(w => w.id === id);
         if (i >= 0) windows.splice(i, 1);
-        updateTaskbar();
+        if (focusedId === id) {
+            const next = topVisibleWindow();
+            if (next) focusWindow(next.id);
+            else { focusedId = null; updateTaskbar(); }
+        } else updateTaskbar();
     }, 120);
 }
 
@@ -496,31 +552,26 @@ function minimizeWindow(id) {
     if (!w || w.minimized) return;
     w.minimized = true;
     playUISound('minimize');
-    w.el.style.transition = 'transform 0.15s ease, opacity 0.15s ease';
-    w.el.style.transformOrigin = 'bottom center';
-    w.el.style.transform = 'scale(0.1) translateY(200px)';
-    w.el.style.opacity   = '0';
-    setTimeout(() => {
-        w.el.style.display = 'none';
-        w.el.style.transition = w.el.style.transform = w.el.style.opacity = '';
-    }, 160);
     updateTaskbar();
+    animateWindowTaskbar(w, false, () => {
+        w.el.style.display = 'none';
+        if (focusedId === id) {
+            const next = topVisibleWindow(id);
+            if (next) focusWindow(next.id);
+            else { focusedId = null; updateTaskbar(); }
+        } else updateTaskbar();
+    });
 }
 
 function restoreWindow(id) {
     const w = windows.find(w => w.id === id);
     if (!w) return;
     if (w.minimized) {
+        const taskRect = taskbarButtonFor(id)?.getBoundingClientRect();
         w.minimized = false;
         w.el.style.display = 'flex';
-        w.el.style.transform = 'scale(0.1) translateY(200px)';
-        w.el.style.opacity   = '0';
-        w.el.style.transition = 'transform 0.18s cubic-bezier(0.34,1.56,0.64,1), opacity 0.12s ease';
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-            w.el.style.transform = 'scale(1) translateY(0)';
-            w.el.style.opacity   = '1';
-        }));
-        setTimeout(() => { w.el.style.transition = w.el.style.transform = w.el.style.opacity = ''; }, 200);
+        if (taskRect) w.el.dataset.restoreTaskX = String(taskRect.left + taskRect.width / 2);
+        animateWindowTaskbar(w, true, () => {});
     }
     focusWindow(id);
     updateTaskbar();
@@ -528,8 +579,9 @@ function restoreWindow(id) {
 
 function toggleMaximize(id) {
     const w = windows.find(w => w.id === id);
-    if (!w) return;
+    if (!w || !w.resizable) return;
     const desktop = document.getElementById('desktop');
+    const before = w.el.getBoundingClientRect();
     if (!w.maximized) {
         const r = w.el.getBoundingClientRect(), dr = desktop.getBoundingClientRect();
         w.normalRect = { x: r.left-dr.left, y: r.top-dr.top, w: w.el.offsetWidth, h: w.el.offsetHeight };
@@ -539,8 +591,20 @@ function toggleMaximize(id) {
         Object.assign(w.el.style, { left: w.normalRect.x+'px', top: w.normalRect.y+'px', width: w.normalRect.w+'px', height: w.normalRect.h+'px' });
         w.maximized = false;
     }
+    w.el.classList.toggle('maximized', w.maximized);
     const btn = w.el.querySelector('.xp-btn-maximize');
-    if (btn) btn.textContent = w.maximized ? '❐' : '□';
+    if (btn) {
+        btn.textContent = w.maximized ? '❐' : '□';
+        btn.title = w.maximized ? 'Restore Down' : 'Maximize';
+        btn.setAttribute('aria-label', `${w.maximized ? 'Restore' : 'Maximize'} ${w.title}`);
+    }
+    if (!settingEnabled('reduce_motion', false) && typeof w.el.animate === 'function') {
+        const after = w.el.getBoundingClientRect();
+        w.el.animate([
+            { transform:`translate(${before.left-after.left}px, ${before.top-after.top}px) scale(${before.width/after.width}, ${before.height/after.height})` },
+            { transform:'translate(0, 0) scale(1, 1)' },
+        ], { duration:180, easing:'cubic-bezier(.2,.72,.3,1)' });
+    }
 }
 
 // ── Taskbar ───────────────────────────────────────────────────────────────────
@@ -549,7 +613,12 @@ function updateTaskbar() {
     if (!container) return;
     container.innerHTML = '';
     windows.forEach(w => {
-        const btn = el('button', 'taskbar-btn' + (w.id === focusedId && !w.minimized ? ' active' : ''));
+        const btn = el('button', 'taskbar-btn' + (w.id === focusedId && !w.minimized ? ' active' : '') + (w.minimized ? ' minimized' : ''));
+        btn.type = 'button';
+        btn.dataset.winId = w.id;
+        btn.title = w.title;
+        btn.setAttribute('aria-label', `${w.minimized ? 'Restore' : (w.id === focusedId ? 'Minimize' : 'Switch to')} ${w.title}`);
+        btn.setAttribute('aria-pressed', String(w.id === focusedId && !w.minimized));
         if (w.iconType) btn.appendChild(makeXPIcon(w.iconType, 14));
         const lbl = el('span'); lbl.textContent = w.title;
         btn.appendChild(lbl);
@@ -709,6 +778,7 @@ function buildStartMenu() {
         if (!item) return;
         const row = el('div', `start-menu-item ${variant}`.trim());
         row.tabIndex = 0;
+        row.setAttribute('role', 'menuitem');
         const size = variant.includes('recent-item') || variant.includes('program-item') ? 22 : 32;
         const icon = el('div', 'menu-icon'); icon.appendChild(makeXPIcon(item.iconType, size));
         const copy = el('div', 'start-menu-copy');
@@ -760,6 +830,9 @@ function buildStartMenu() {
         .forEach(id => appendMenuItem(left, id, 'recent-item'));
 
     const allProgramsButton = el('button', 'all-programs-button');
+    allProgramsButton.type = 'button';
+    allProgramsButton.setAttribute('aria-haspopup', 'true');
+    allProgramsButton.setAttribute('aria-expanded', 'false');
     const allProgramsLabel = el('span'); allProgramsLabel.textContent = 'All Programs';
     const allProgramsArrow = el('span', 'all-programs-arrow'); allProgramsArrow.textContent = '\u25B6';
     allProgramsButton.append(allProgramsLabel, allProgramsArrow);
@@ -778,6 +851,7 @@ function buildStartMenu() {
         if (!item) { right.appendChild(el('div', 'start-menu-right-section-sep')); return; }
         const row = el('div', 'start-menu-item right-item');
         row.tabIndex = 0;
+        row.setAttribute('role', 'menuitem');
         const icon = el('span', 'right-menu-icon'); icon.appendChild(makeXPIcon(item.iconType, 16));
         const label = el('span'); label.textContent = item.label;
         row.append(icon, label);
@@ -795,6 +869,7 @@ function buildStartMenu() {
 
     const footer = el('div', 'start-menu-footer');
     const shutdown = el('button', 'start-menu-footer-btn');
+    shutdown.type = 'button';
     const power = el('span', 'start-menu-power-icon'); power.textContent = '\u23FB';
     const shutdownLabel = el('span'); shutdownLabel.textContent = 'Turn Off Computer';
     shutdown.append(power, shutdownLabel);
@@ -816,15 +891,31 @@ function buildStartMenu() {
         event.stopPropagation();
         programsPanel.classList.toggle('open');
         allProgramsButton.classList.toggle('active', programsPanel.classList.contains('open'));
+        allProgramsButton.setAttribute('aria-expanded', String(programsPanel.classList.contains('open')));
+        if (programsPanel.classList.contains('open')) programsPanel.querySelector('[role="menuitem"]')?.focus();
     });
 
+    menu.setAttribute('role', 'menu');
+    programsPanel.setAttribute('role', 'menu');
     menu.append(header, body, footer, programsPanel);
 }
 
-function openStartMenu()  { buildStartMenu(); document.getElementById('start-menu')?.classList.add('open'); }
+function openStartMenu(focusFirst = false)  {
+    buildStartMenu();
+    const menu = document.getElementById('start-menu');
+    menu?.classList.add('open');
+    const startButton = document.getElementById('start-btn');
+    startButton?.classList.add('active');
+    startButton?.setAttribute('aria-expanded', 'true');
+    if (focusFirst) requestAnimationFrame(() => menu?.querySelector('[role="menuitem"]')?.focus());
+}
 function closeStartMenu() {
     document.getElementById('start-menu')?.classList.remove('open');
     document.querySelector('.all-programs-panel')?.classList.remove('open');
+    document.querySelector('.all-programs-button')?.classList.remove('active');
+    document.querySelector('.all-programs-button')?.setAttribute('aria-expanded', 'false');
+    document.getElementById('start-btn')?.classList.remove('active');
+    document.getElementById('start-btn')?.setAttribute('aria-expanded', 'false');
 }
 function isStartMenuOpen(){ return !!document.getElementById('start-menu')?.classList.contains('open'); }
 
@@ -3406,6 +3497,10 @@ function buildTaskbar() {
     taskbar.innerHTML = '';
 
     const startBtn = el('button', ''); startBtn.id = 'start-btn';
+    startBtn.type = 'button';
+    startBtn.title = 'Click here to begin';
+    startBtn.setAttribute('aria-haspopup', 'menu');
+    startBtn.setAttribute('aria-expanded', 'false');
     const orb = el('div', 'start-orb');
     const startTxt = document.createTextNode(' start');
     startBtn.append(orb, startTxt);
@@ -3472,6 +3567,31 @@ function buildTaskbar() {
         document.addEventListener('click', (e) => {
             if (!e.target.closest('#start-menu') && !e.target.closest('#start-btn')) closeStartMenu();
         });
+        document.addEventListener('keydown', event => {
+            if ((event.ctrlKey && event.key === 'Escape') || (event.key === 'Meta' && !event.repeat)) {
+                event.preventDefault();
+                isStartMenuOpen() ? closeStartMenu() : openStartMenu(true);
+                return;
+            }
+            if (event.key === 'Escape') {
+                removeContextMenu();
+                if (isStartMenuOpen()) {
+                    closeStartMenu();
+                    document.getElementById('start-btn')?.focus();
+                }
+                return;
+            }
+            if (!isStartMenuOpen() || !['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
+            const items = [...document.querySelectorAll('#start-menu [role="menuitem"], #start-menu .all-programs-button, #start-menu .start-menu-footer-btn')]
+                .filter(item => item.offsetParent !== null);
+            if (!items.length) return;
+            event.preventDefault();
+            const current = items.indexOf(document.activeElement);
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+                : event.key === 'ArrowDown' ? (current + 1 + items.length) % items.length
+                : (current - 1 + items.length) % items.length;
+            items[next].focus();
+        });
     }
 }
 
@@ -3489,6 +3609,23 @@ function attachGlobalEvents() {
         dragState.win.style.top  = ny + 'px';
     });
     document.addEventListener('mouseup', () => { dragState = null; });
+    window.addEventListener('resize', () => {
+        const desktop = document.getElementById('desktop');
+        if (!desktop) return;
+        windows.forEach(w => {
+            if (w.maximized) {
+                Object.assign(w.el.style, { left:'0px', top:'0px', width:desktop.offsetWidth+'px', height:desktop.offsetHeight+'px' });
+                return;
+            }
+            const width = Math.min(w.el.offsetWidth, desktop.offsetWidth);
+            const height = Math.min(w.el.offsetHeight, desktop.offsetHeight);
+            const left = Math.max(0, Math.min(parseFloat(w.el.style.left) || 0, desktop.offsetWidth - width));
+            const top = Math.max(0, Math.min(parseFloat(w.el.style.top) || 0, desktop.offsetHeight - height));
+            Object.assign(w.el.style, { left:left+'px', top:top+'px', width:width+'px', height:height+'px' });
+        });
+        removeContextMenu();
+        closeStartMenu();
+    });
 }
 
 // ── Shutdown ──────────────────────────────────────────────────────────────────
@@ -4803,6 +4940,11 @@ function makeResizable(win, winObj) {
         if (dir.includes('w')) { nw = Math.max(window._resizeMinW, s.w - dx); nx = s.x - dr.left + (s.w - nw); }
         if (dir.includes('n')) { nh = Math.max(window._resizeMinH, s.h - dy); ny = s.y - dr.top  + (s.h - nh); }
 
+        nx = Math.max(0, Math.min(nx, desktop.offsetWidth - window._resizeMinW));
+        ny = Math.max(0, Math.min(ny, desktop.offsetHeight - window._resizeMinH));
+        nw = Math.max(window._resizeMinW, Math.min(nw, desktop.offsetWidth - nx));
+        nh = Math.max(window._resizeMinH, Math.min(nh, desktop.offsetHeight - ny));
+
         win.style.left   = nx + 'px';
         win.style.top    = ny + 'px';
         win.style.width  = nw + 'px';
@@ -4814,7 +4956,18 @@ function makeResizable(win, winObj) {
     document.addEventListener('mouseup', () => {
         if (window._resizing) {
             window._resizing = false;
-            if (window._resizeWin) window._resizeWin.style.cursor = '';
+            if (window._resizeWin) {
+                window._resizeWin.style.cursor = '';
+                const object = window._resizeObj;
+                if (object && !object.maximized) {
+                    object.normalRect = {
+                        x:parseFloat(object.el.style.left) || 0,
+                        y:parseFloat(object.el.style.top) || 0,
+                        w:object.el.offsetWidth,
+                        h:object.el.offsetHeight,
+                    };
+                }
+            }
         }
     });
 })();
