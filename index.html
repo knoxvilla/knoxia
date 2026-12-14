@@ -14,6 +14,7 @@
         }
     </script>
     <link rel="stylesheet" href="os.css">
+    <link rel="stylesheet" href="css/apps.css">
     <style>
         body {
             margin: 0;
@@ -24,6 +25,9 @@
         }
         canvas { display: block; }
 
+        /* The landing is the 3D room now (landing-room.js): the old buttons stay in the page
+           for the code that drives them, but they are never shown. */
+        #ui-overlay { visibility: hidden !important; pointer-events: none !important; }
         #ui-overlay {
             position: fixed;
             top: 40px;
@@ -136,9 +140,9 @@
         <div class="modal-content">
             <h2>KnoxiaOS</h2>
             <p>An interactive digital archive of Ramsey Knox's music.</p>
-            <p>Click Enter Experience to boot KnoxiaOS.</p>
+            <p>Press the glowing power button on the computer to boot KnoxiaOS (or press Enter).</p>
             <p>To shut down, open the Start menu and click Turn Off Computer.</p>
-            <p>Thanks to Charlie Chapelton for the CRT 3D model.</p>
+            <p>Thanks to <a href="https://sketchfab.com/3d-models/rm-c-series-computer-read-desc-739bcfabdd244375b37010701d43b86d" target="_blank" style="color:#fff">Charlie Chapelton</a> for the CRT 3D model.</p>
             <p>With love,</p>
             <p>Knox.</p>
             <button id="close-info">RETURN</button>
@@ -167,10 +171,77 @@
         <div id="clock"           style="display:none;"></div>
     </div>
 
-    <script src="orbit.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <script src="messenger.js"></script>
-    <script src="os.js"></script>
+    <!-- World state (story, time, weather) + hidden debug panel: loaded before everything that reads them -->
+    <script src="world.js"></script>
+    <script src="world-debug.js"></script>
+    <!-- KnoxiaOS desktop: classic scripts sharing one global scope, loaded in order -->
+    <script src="os/core.js"></script>
+    <script src="os/mixer.js"></script>
+    <script src="os/icons.js"></script>
+    <script src="os/icon-kit.js"></script>
+    <script src="os/xp-icons.js"></script>
+    <script src="os/windows.js"></script>
+    <script src="os/dialogs.js"></script>
+    <script src="os/wm-extras.js"></script>
+    <script src="os/wallpaper.js"></script>
+    <script src="os/start-menu.js"></script>
+    <script src="apps/explorer.js"></script>
+    <script src="apps/internet-explorer.js"></script>
+    <script src="apps/recovered-viewers.js"></script>
+    <script src="apps/notepad.js"></script>
+    <script src="apps/media-player.js"></script>
+    <script src="apps/msn.js"></script>
+    <script src="apps/control-panel.js"></script>
+    <script src="apps/system-info.js"></script>
+    <script src="os/desktop.js"></script>
+    <script src="os/easter-eggs.js"></script>
+    <script src="os/weather.js"></script>
+    <script src="os/living-wallpaper.js"></script>
+    <script src="os/campfire.js"></script>
+    <script src="os/meteor.js"></script>
+    <script src="os/pet-art.js"></script>
+    <script src="os/nibblo-themes.js"></script>
+    <script src="os/pet.js"></script>
+    <script src="os/crt-effects.js"></script>
+    <script src="apps/minesweeper.js"></script>
+    <script src="apps/solitaire.js"></script>
+    <script src="apps/paint.js"></script>
+    <!-- Phase 3: Acts 1-2 -->
+    <script src="apps/run.js"></script>
+    <script src="apps/cmd.js"></script>
+    <script src="apps/receiver.js"></script>
+    <script src="apps/zip.js"></script>
+    <script src="apps/regedit.js"></script>
+    <script src="apps/recovery-log.js"></script>
+    <script src="apps/taskmgr.js"></script>
+    <script src="apps/outlook.js"></script>
+    <script src="apps/answering-machine.js"></script>
+    <script src="apps/security-cam.js"></script>
+    <script src="apps/visitors.js"></script>
+    <script src="apps/dialup.js"></script>
+    <script src="apps/printer.js"></script>
+    <script src="story/acts12.js"></script>
+    <script src="story/kbit.js"></script>
+    <script src="story/act3.js"></script>
+    <script src="story/act4.js"></script>
+    <script src="story/act5.js"></script>
+    <script src="story/act-moments.js"></script>
+    <script src="story/alive.js"></script>
+    <script src="os/screensaver.js"></script>
+    <script src="os/lock-screen.js"></script>
+    <script src="os/first-run.js"></script>
+    <script src="os/boot.js"></script>
+    <!-- Phase 4b intros: register into window.KnoxiaIntros before main.js runs -->
+    <link rel="stylesheet" href="css/intros.css">
+    <script src="intros/common.js"></script>
+    <script src="intros/post.js"></script>
+    <script src="intros/safe-mode.js"></script>
+    <script src="intros/logon.js"></script>
+    <script src="intros/remote.js"></script>
+    <script src="intros/camcorder.js"></script>
+    <script src="intros/hijack.js"></script>
     <script type="module" src="main.js"></script>
 
 </body>

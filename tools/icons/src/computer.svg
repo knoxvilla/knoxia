@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<defs>
+  <linearGradient id="caseFront" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7f5ee"/><stop offset=".55" stop-color="#e3dfd2"/><stop offset="1" stop-color="#c9c3b1"/></linearGradient>
+  <linearGradient id="caseSide" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#cdc7b6"/><stop offset="1" stop-color="#a39c88"/></linearGradient>
+  <linearGradient id="caseTop" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ece8dc"/><stop offset="1" stop-color="#fbfaf5"/></linearGradient>
+  <linearGradient id="bezel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8f8a7c"/><stop offset="1" stop-color="#bdb7a6"/></linearGradient>
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a4fd0"/><stop offset=".55" stop-color="#4f93f2"/><stop offset="1" stop-color="#9ccaff"/></linearGradient>
+  <linearGradient id="hill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5fc23a"/><stop offset="1" stop-color="#2a7d18"/></linearGradient>
+  <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity=".08"/><stop offset=".46" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  <linearGradient id="kbTop" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f6f3ea"/><stop offset="1" stop-color="#d6d0bf"/></linearGradient>
+  <linearGradient id="kbFront" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bdb6a3"/><stop offset="1" stop-color="#9a937f"/></linearGradient>
+  <radialGradient id="ground" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+  <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="1.2"/></filter>
+</defs>
+<!-- ground shadow -->
+<ellipse cx="66" cy="114" rx="54" ry="9" fill="url(#ground)"/>
+<!-- monitor: side and top give it depth -->
+<path d="M100 14 L112 20 L112 78 L100 84 Z" fill="url(#caseSide)" stroke="#5f5947" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M14 14 L100 14 L112 20 L26 20 Z" fill="url(#caseTop)" stroke="#5f5947" stroke-width="1.6" stroke-linejoin="round"/>
+<rect x="14" y="14" width="86" height="70" rx="5" fill="url(#caseFront)" stroke="#5f5947" stroke-width="1.8"/>
+<path d="M18 18 h78" stroke="#fff" stroke-width="2" stroke-linecap="round" opacity=".8"/>
+<!-- recessed bezel -->
+<rect x="21" y="21" width="72" height="54" rx="3" fill="url(#bezel)"/>
+<rect x="24" y="24" width="66" height="48" rx="2" fill="#0b1d4a"/>
+<!-- screen content: sky, soft cloud, hill -->
+<rect x="25" y="25" width="64" height="46" rx="1.5" fill="url(#sky)"/>
+<ellipse cx="44" cy="37" rx="11" ry="3.5" fill="#fff" opacity=".55" filter="url(#soft)"/>
+<ellipse cx="70" cy="33" rx="8" ry="2.6" fill="#fff" opacity=".45" filter="url(#soft)"/>
+<path d="M25 58 C40 48 58 50 89 44 L89 71 L25 71 Z" fill="url(#hill)"/>
+<path d="M25 58 C40 48 58 50 89 44" fill="none" stroke="#8fe36a" stroke-width="1" opacity=".7"/>
+<!-- glass reflection -->
+<rect x="25" y="25" width="64" height="46" rx="1.5" fill="url(#glass)"/>
+<!-- power led and badge -->
+<circle cx="90" cy="79.5" r="1.8" fill="#3ccf3c" stroke="#1d6b1d" stroke-width=".6"/>
+<rect x="22" y="78" width="14" height="3" rx="1" fill="#a49d89"/>
+<!-- neck and foot -->
+<path d="M48 84 L66 84 L70 92 L44 92 Z" fill="url(#caseSide)" stroke="#5f5947" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M34 92 L80 92 L84 97 L30 97 Z" fill="url(#caseTop)" stroke="#5f5947" stroke-width="1.5" stroke-linejoin="round"/>
+<!-- keyboard in perspective -->
+<path d="M24 100 L94 100 L106 112 L12 112 Z" fill="url(#kbTop)" stroke="#5f5947" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M12 112 L106 112 L106 116 L12 116 Z" fill="url(#kbFront)" stroke="#5f5947" stroke-width="1.4" stroke-linejoin="round"/>
+<g fill="#fdfcf7" stroke="#a9a28e" stroke-width=".6">
+  <path d="M27 102.5h6l-.6 2.5h-6.2z"/><path d="M35 102.5h6l-.4 2.5h-6.2z"/><path d="M43 102.5h6l-.2 2.5h-6.2z"/><path d="M51 102.5h6v2.5h-6.2z"/><path d="M59 102.5h6l.2 2.5h-6.2z"/><path d="M67 102.5h6l.4 2.5h-6.2z"/><path d="M75 102.5h6l.6 2.5h-6.2z"/><path d="M83 102.5h6l.8 2.5h-6.2z"/>
+  <path d="M24 106.5h7l-.8 2.6h-7.2z"/><path d="M33 106.5h7l-.5 2.6h-7.2z"/><path d="M42 106.5h28l.3 2.6h-28.6z"/><path d="M72 106.5h7l.5 2.6h-7.2z"/><path d="M81 106.5h11l1 2.6h-11.4z"/>
+</g>
+</svg>

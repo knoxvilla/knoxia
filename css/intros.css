@@ -1,0 +1,199 @@
+/* KnoxiaOS — css/intros.css
+ * Phase 4b intros: POST, Safe Mode menu, Remote session, Camcorder, K-Bit hijack.
+ * Rule: imitate real 2004 screens. Flat, period type, no glow. */
+
+.kx-intro{position:fixed;inset:0;z-index:420;display:none;background:#000;overflow:hidden;cursor:default}
+
+/* ── XP-style boot screen ───────────────────────────────────────────── */
+.kx-boot{position:absolute;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:34px;font-family:'Franklin Gothic Medium','Trebuchet MS',Tahoma,sans-serif}
+.kx-boot-mark{display:flex;align-items:flex-start;gap:6px;color:#fff}
+.kx-boot-logo{width:58px;height:58px;margin:-6px 12px 0 0;display:block}
+.kx-boot-mark b{font-size:44px;font-weight:normal;letter-spacing:-.01em;line-height:1}
+.kx-boot-mark i{font-style:italic;font-size:22px;color:#f39c2a;font-weight:bold;margin-top:2px}
+.kx-boot-bar{width:150px;height:14px;border:2px solid #b2b2b2;border-radius:4px;padding:2px;box-sizing:content-box;overflow:hidden;position:relative}
+.kx-boot-bar span{position:absolute;top:2px;left:-40px;width:34px;height:14px;background:linear-gradient(90deg,transparent 0 2px,#2f6edb 2px 10px,transparent 10px 12px,#2f6edb 12px 20px,transparent 20px 22px,#2f6edb 22px 30px,transparent 30px);animation:kx-boot-sweep 1.9s linear infinite}
+.kx-boot.is-frozen .kx-boot-bar span{animation-play-state:paused}
+@keyframes kx-boot-sweep{to{left:160px}}
+.kx-boot-caption{min-height:16px;color:#fff;font:14px Tahoma,sans-serif}
+.kx-boot-copy{position:absolute;left:24px;bottom:20px;color:#fff;font:12px Tahoma,sans-serif;opacity:.9}
+body.knoxia-reduce-motion .kx-boot-bar span{animation-duration:3.2s}
+
+/* ── POST ───────────────────────────────────────────────────────────── */
+.kx-post{font:16px/1.3 'Lucida Console','Courier New',monospace;color:#b8b8b8;padding:28px 34px;box-sizing:border-box}
+.kx-post-text{margin:0;font:inherit;white-space:pre}
+.kx-post-emblem{position:absolute;top:26px;right:34px;display:flex;align-items:center;gap:10px;border:2px solid #b8b8b8;padding:6px 10px;color:#b8b8b8}
+.kx-post-emblem b{font:bold 30px 'Courier New',monospace;color:#e8e8e8}
+.kx-post-emblem span{font-size:11px;line-height:1.25;letter-spacing:.1em}
+.kx-post-foot{position:absolute;left:34px;right:34px;bottom:24px;display:flex;flex-direction:column;gap:4px;font-size:14px}
+.kx-post-foot b{color:#fff}
+.kx-post-locked{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#0000a8;color:#fff;border:2px solid #fff;padding:12px 22px;font:16px 'Courier New',monospace}
+@media (max-width:700px){.kx-post{font-size:11px;padding:16px}.kx-post-emblem{display:none}.kx-post-foot{font-size:10px;left:16px;bottom:14px}}
+
+/* ── Shutdown screen (POST / hijack) ────────────────────────────────── */
+.kx-shutdown{display:flex;flex-direction:column;background:#5a7edc}
+.kx-shutdown-band{height:12%;background:#00309c;flex:none}
+.kx-shutdown-band:first-child{border-bottom:3px solid #f39c2a}
+.kx-shutdown-mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;background:radial-gradient(ellipse at 30% 35%,#8fb0ef,#5a7edc 45%,#3d63c4)}
+.kx-shutdown-text{color:#fff;font:18px Tahoma,sans-serif;text-shadow:0 1px 2px rgba(0,0,40,.35)}
+
+/* ── Safe Mode menu ─────────────────────────────────────────────────── */
+.kx-safemode{font:16px/1.25 'Lucida Console','Courier New',monospace;color:#c0c0c0;padding:30px 40px;box-sizing:border-box}
+.kx-sm-top,.kx-sm-bottom,.kx-sm-loading{margin:0;font:inherit;white-space:pre-wrap}
+.kx-sm-list{margin:18px 0 18px 34px}
+.kx-sm-item{padding:0 4px;width:max-content;cursor:pointer}
+.kx-sm-item.is-selected{background:#c0c0c0;color:#000}
+.kx-sm-item.is-disabled{color:#5a5a5a}
+.kx-sm-item.is-disabled.is-selected{background:#5a5a5a;color:#000}
+.kx-sm-gap{height:1.25em}
+@media (max-width:700px){.kx-safemode{font-size:10px;padding:14px}.kx-sm-list{margin-left:10px}}
+.kx-safemode-desktop #desktop{background:#000!important}
+.kx-safemode-label{position:absolute;z-index:1050;color:#fff;font:bold 14px Tahoma,sans-serif;pointer-events:none}
+.kx-sm-tl{left:50%;top:6px;transform:translateX(-50%)}
+.kx-sm-tr{right:10px;top:6px}
+.kx-sm-bl{left:50%;bottom:36px;transform:translateX(-50%)}
+.kx-sm-br{right:10px;bottom:36px}
+.kx-safemode-desktop .kx-sm-tl{left:10px;transform:none}
+.kx-safemode-desktop .kx-sm-bl{left:10px;transform:none}
+
+/* ── Remote session ─────────────────────────────────────────────────── */
+.kx-remote{background:#1b2b44;font:11px Tahoma,sans-serif;color:#000}
+.kx-remote-end{background:transparent}
+.kx-rd-window{position:absolute;left:50%;top:46%;transform:translate(-50%,-50%);width:340px;background:#ece9d8;border:1px solid #0831d9;border-radius:7px 7px 0 0;box-shadow:3px 4px 12px rgba(0,0,0,.45);overflow:hidden}
+.kx-rd-wide{width:400px}
+.kx-rd-title{height:26px;display:flex;align-items:center;justify-content:space-between;padding:0 6px 0 9px;background:linear-gradient(#0a5fe0,#0441c4 45%,#0750d6);color:#fff;font:bold 12px Tahoma,sans-serif;text-shadow:1px 1px #0a1e6e}
+.kx-rd-title i{font-style:normal;width:20px;height:20px;display:grid;place-items:center;background:linear-gradient(#e46a4c,#c23a1e);border:1px solid #fff;border-radius:3px;font-size:10px}
+.kx-rd-body{padding:12px 14px}
+.kx-rd-row{display:flex;gap:12px;align-items:center}
+.kx-rd-row b{display:block;margin-bottom:4px}
+.kx-rd-row small{color:#555}
+.kx-rd-icon{width:34px;height:34px;flex:none;border-radius:4px}
+.kx-rd-modem{background:linear-gradient(135deg,#9ab9e8,#3a62b8);box-shadow:inset 0 -8px 0 rgba(0,0,0,.18)}
+.kx-rd-info{display:grid;place-items:center;border-radius:50%;background:radial-gradient(circle at 35% 30%,#8fc3ff,#1d5fd1 70%);color:#fff;font:bold 18px Georgia,serif}
+.kx-rd-actions{display:flex;justify-content:flex-end;gap:6px;margin-top:12px}
+.kx-rd-actions button{min-width:72px;height:22px;font:11px Tahoma,sans-serif;background:linear-gradient(#fff,#ecebe6 86%,#d6d0c5);border:1px solid #003c74;border-radius:3px}
+.kx-rd-actions button.is-pressed{background:linear-gradient(#d6d0c5,#f2f1ec);box-shadow:inset 0 0 0 2px #f9b74b}
+.kx-rd-banner{margin:-12px -14px 12px;height:62px;padding:0 18px;display:flex;align-items:center;gap:6px;background:linear-gradient(90deg,#0e3b9c,#3f78d8);color:#fff;font:20px 'Franklin Gothic Medium','Trebuchet MS',Tahoma,sans-serif}
+.kx-rd-banner b{font-weight:bold}
+.kx-rd-banner-xp{background:linear-gradient(90deg,#5a7edc,#2a4fb0)}
+.kx-rd-banner-xp b{color:#f39c2a;font-style:italic;font-size:14px;align-self:flex-start;margin-top:16px}
+.kx-rd-form{display:grid;grid-template-columns:80px 1fr;align-items:center;margin:7px 0}
+.kx-rd-field{height:19px;line-height:19px;padding:0 5px;background:#fff;border:1px solid #7f9db9;font-family:Tahoma,sans-serif}
+.kx-rd-progress{height:12px;margin:12px 0 6px;border:1px solid #686868;background:#fff;overflow:hidden;position:relative}
+.kx-rd-progress i{position:absolute;top:1px;bottom:1px;width:60px;background:repeating-linear-gradient(90deg,#3ad13a 0 8px,transparent 8px 10px);animation:kx-rd-busy 1.1s linear infinite}
+@keyframes kx-rd-busy{from{left:-60px}to{left:100%}}
+.kx-rd-status{color:#333}
+.kx-rd-note{margin-top:8px;padding:6px 8px;background:#ffffe1;border:1px solid #c9b86b;color:#5a4a10}
+.kx-rd-balloon{position:absolute;right:16px;bottom:16px;width:230px;background:#ffffe1;border:1px solid #000;border-radius:7px;padding:8px 10px;font:11px/1.5 Tahoma,sans-serif}
+.kx-rd-balloon b{display:block}
+.kx-rd-bar{position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:13900;display:flex;align-items:center;gap:22px;min-width:320px;height:22px;padding:0 8px;background:linear-gradient(#f7f7f2,#dcdad0);border:1px solid #7a7a7a;border-top:0;border-radius:0 0 6px 6px;font:bold 11px Tahoma,sans-serif;color:#000;box-shadow:0 2px 4px rgba(0,0,0,.3);transition:transform .45s ease}
+.kx-rd-bar b{flex:1;text-align:center}
+.kx-rd-bar.is-hidden{transform:translate(-50%,-26px)}
+.kx-rd-bar-btns{letter-spacing:6px}
+
+/* ── Camcorder ──────────────────────────────────────────────────────── */
+.kx-camcorder{background:transparent;pointer-events:none;font:bold 22px 'Courier New',monospace;color:#f4f4f4;text-shadow:2px 2px 0 rgba(0,0,0,.85)}
+.kx-cam-grain{position:absolute;inset:-50%;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");opacity:.32;mix-blend-mode:overlay;animation:kx-cam-grain .18s steps(3) infinite}
+@keyframes kx-cam-grain{0%{transform:translate(0,0)}33%{transform:translate(-4%,3%)}66%{transform:translate(3%,-2%)}100%{transform:translate(-2%,4%)}}
+.kx-cam-lines{position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px);mix-blend-mode:multiply}
+.kx-cam-vignette{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.55) 100%)}
+.kx-cam-osd{position:absolute;letter-spacing:.06em}
+.kx-cam-tl{left:6%;top:7%}
+.kx-cam-tr{right:6%;top:7%;display:flex;align-items:center}
+.kx-cam-bl{left:6%;bottom:8%}
+.kx-cam-br{right:6%;bottom:8%}
+.kx-cam-focus{left:50%;top:50%;transform:translate(-50%,-50%);font-size:18px;opacity:0;transition:opacity .2s}
+.kx-cam-center{left:50%;top:50%;transform:translate(-50%,-50%)}
+.kx-cam-rec{color:#ff2a1a;animation:kx-cam-blink 1s steps(2) infinite}
+@keyframes kx-cam-blink{50%{opacity:0}}
+.kx-cam-batt{display:inline-block;width:30px;height:14px;border:2px solid #f4f4f4;margin-left:6px;position:relative;box-shadow:2px 2px 0 rgba(0,0,0,.85)}
+.kx-cam-batt::after{content:'';position:absolute;right:-6px;top:3px;width:3px;height:6px;background:#f4f4f4}
+.kx-cam-batt i{position:absolute;left:2px;top:2px;bottom:2px;width:9px;background:#f4f4f4}
+.kx-cam-track{position:absolute;left:0;right:0;height:14%;top:-20%;background:linear-gradient(transparent,rgba(255,255,255,.35) 40%,rgba(255,255,255,.08) 60%,transparent);mix-blend-mode:screen;opacity:0}
+.kx-cam-track.is-rolling{opacity:1;animation:kx-cam-roll .7s linear forwards}
+@keyframes kx-cam-roll{to{top:110%}}
+.kx-camcorder.is-static{background:#777;animation:kx-cam-static .22s steps(4) forwards}
+@keyframes kx-cam-static{0%{background:#555}50%{background:#aaa}100%{background:#111}}
+.kx-cam-rewind{background:transparent}
+.kx-cam-rewind-bands i{position:absolute;left:0;right:0;height:5%;background:rgba(255,255,255,.28);mix-blend-mode:screen;animation:kx-cam-band .35s linear infinite}
+.kx-cam-rewind-bands i:nth-child(2){animation-delay:-.12s;height:3%}
+.kx-cam-rewind-bands i:nth-child(3){animation-delay:-.24s;height:7%}
+@keyframes kx-cam-band{from{top:110%}to{top:-10%}}
+#os-layer.kx-os-rewinding{animation:kx-os-rew .12s steps(2) infinite;filter:saturate(.6) contrast(1.15)}
+@keyframes kx-os-rew{0%{transform:translateX(0) skewX(0)}50%{transform:translateX(-6px) skewX(1.5deg)}100%{transform:translateX(4px) skewX(-1deg)}}
+.kx-cam-vcr{background:#0018a8;color:#fff}
+body.knoxia-reduce-motion .kx-cam-grain,body.knoxia-reduce-motion #os-layer.kx-os-rewinding{animation:none}
+@media (max-width:700px){.kx-camcorder{font-size:13px}}
+
+/* ── K-Bit hijack ───────────────────────────────────────────────────── */
+.kx-hijack{font:18px 'Courier New',monospace;color:#c0c0c0}
+.kx-hj-cursor{position:absolute;left:28px;top:24px;animation:kx-cam-blink .9s steps(2) infinite}
+#os-layer.kx-hijacked .desktop-icon,#os-layer.kx-hijacked #taskbar>*{opacity:0;transition:opacity .5s ease}
+#os-layer.kx-hijacked #taskbar{background:#1b3f9e}
+#os-layer .desktop-icon,#os-layer #taskbar>*{transition:opacity .5s ease}
+.kx-hj-tint{position:absolute;inset:0;z-index:13000;background:rgba(0,0,10,.5);transition:opacity .5s ease}
+.kx-hj-tint.is-leaving{opacity:0}
+.kx-hj-dialog{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);z-index:13600;width:330px;background:#ece9d8;border:1px solid #0831d9;border-radius:7px 7px 0 0;box-shadow:3px 4px 14px rgba(0,0,0,.5);font:11px Tahoma,sans-serif;color:#000;overflow:hidden}
+.kx-hj-title{height:24px;line-height:24px;padding-left:9px;background:linear-gradient(#0a5fe0,#0441c4 45%,#0750d6);color:#fff;font-weight:bold}
+.kx-hj-body{display:flex;gap:12px;padding:14px}
+.kx-hj-body p{margin:6px 0 0}
+.kx-hj-face{width:36px;height:42px;flex:none;border-radius:50% 50% 45% 45%;background:radial-gradient(circle at 40% 30%,#fffaf0,#d9ccaa 60%,#a3937a);border:1px solid #776850;position:relative}
+.kx-hj-face::before,.kx-hj-face::after{content:'';position:absolute;top:14px;width:8px;height:6px;border-radius:50%;background:radial-gradient(circle,#2a1c10 0 35%,#f6ece6 40%)}
+.kx-hj-face::before{left:7px}.kx-hj-face::after{right:7px}
+.kx-hj-actions{display:flex;justify-content:center;gap:10px;padding:0 0 14px}
+.kx-hj-actions button{min-width:76px;height:23px;font:11px Tahoma,sans-serif;background:linear-gradient(#fff,#ecebe6 86%,#d6d0c5);border:1px solid #003c74;border-radius:3px}
+.kx-hj-actions button.is-pressed{background:linear-gradient(#d6d0c5,#f2f1ec);box-shadow:inset 0 0 0 2px #f9b74b}
+.kx-hj-pointer{position:fixed;z-index:13700;width:0;height:0;border-left:0 solid transparent;border-right:13px solid transparent;border-top:20px solid #fff;filter:drop-shadow(1px 1px 0 #000) drop-shadow(-1px 0 0 #000);pointer-events:none}
+#desktop.kx-hj-nocursor,#desktop.kx-hj-nocursor *{cursor:none!important}
+.kbit.kbit-hijack-center{left:50%!important;top:46%!important;right:auto!important;bottom:auto!important;transform:translate(-50%,-50%) scale(2.1);z-index:13650;transition:all .9s cubic-bezier(.6,0,.3,1)}
+.kbit{transition:opacity .3s ease,transform .9s cubic-bezier(.6,0,.3,1)}
+.kx-cam-zoom{left:50%;bottom:8%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;font-size:16px;opacity:0;transition:opacity .2s}
+.kx-cam-zoom span{display:inline-block;width:120px;height:8px;border:2px solid #f4f4f4;box-shadow:2px 2px 0 rgba(0,0,0,.85);position:relative}
+.kx-cam-zoom i{position:absolute;left:0;top:0;bottom:0;width:0;background:#f4f4f4}
+
+/* ── XP-style Welcome screen (intros/logon.js) ─────────────────────── */
+.kx-welcome{position:absolute;inset:0;display:flex;flex-direction:column;font-family:Tahoma,Verdana,sans-serif;color:#fff;background:#5a7edc}
+.kx-wl-top{height:11%;min-height:54px;background:#00309c;border-bottom:2px solid #f39c2a;flex:none;box-shadow:0 1px 0 #8cabea}
+.kx-wl-mid{flex:1;display:flex;align-items:center;background:radial-gradient(ellipse at 20% 40%,#8fb0ef 0,#6a8fe0 30%,#4c74d4 70%,#3d63c4 100%)}
+.kx-wl-left{flex:1;display:flex;flex-direction:column;align-items:flex-end;padding-right:36px;gap:12px}
+.kx-wl-brand{display:flex;align-items:flex-start;gap:4px}
+.kx-wl-brand img{width:64px;height:64px;margin:-8px 10px 0 0}
+.kx-wl-brand b{font:normal 46px 'Franklin Gothic Medium','Trebuchet MS',Tahoma,sans-serif;letter-spacing:-.01em;text-shadow:0 1px 2px rgba(0,0,50,.35)}
+.kx-wl-brand i{font:italic bold 20px Tahoma,sans-serif;color:#f39c2a;margin-top:2px}
+.kx-wl-caption{font-size:15px;opacity:.95;min-height:18px}
+.kx-wl-divider{width:1px;align-self:stretch;margin:6% 0;background:linear-gradient(transparent,rgba(255,255,255,.7),transparent)}
+.kx-wl-right{flex:1;padding-left:36px;display:flex;flex-direction:column;justify-content:center;min-height:240px}
+.kx-wl-users{display:flex;flex-direction:column;gap:10px}
+.kx-wl-user{display:flex;align-items:center;gap:14px;width:310px;padding:8px 10px;border-radius:8px;border:1px solid transparent;transition:background .15s,border-color .15s}
+.kx-wl-user.is-hover{background:linear-gradient(90deg,rgba(0,40,140,.55),rgba(0,40,140,0));border-color:rgba(255,255,255,.18)}
+.kx-wl-user.is-chosen{background:linear-gradient(90deg,#0b2f8f,rgba(11,47,143,0))}
+.kx-wl-user.is-disabled{opacity:.55}
+.kx-wl-avatar{width:52px;height:52px;flex:none;border:2px solid #fff;border-radius:6px;box-shadow:0 1px 3px rgba(0,0,40,.4);background-size:cover;background-position:center}
+.kx-av-admin{background:linear-gradient(#5c6b80,#2b3442)}
+.kx-av-admin::after{content:'';display:block;width:100%;height:100%;background:radial-gradient(circle at 50% 36%,#9aa6b6 0 17%,transparent 18%),radial-gradient(ellipse at 50% 100%,#9aa6b6 0 38%,transparent 39%)}
+.kx-av-guest{background:radial-gradient(circle at 50% 42%,#ffd84a 0 30%,transparent 31%),radial-gradient(circle at 62% 36%,#222 0 4%,transparent 5%),linear-gradient(#7fc4ff,#3c8be0)}
+.kx-av-knox{background-image:url('../icons/knox.png')}
+.kx-av-kbit{background:linear-gradient(#e8dcff,#a98ee6)}
+.kx-av-kbit::after{content:'';display:block;width:100%;height:100%;background:radial-gradient(ellipse at 34% 44%,#16101f 0 8%,#fff 9% 17%,transparent 18%),radial-gradient(ellipse at 66% 44%,#16101f 0 8%,#fff 9% 17%,transparent 18%),radial-gradient(ellipse at 50% 72%,#5a1f3a 0 10%,transparent 11%)}
+.kx-wl-name{display:flex;flex-direction:column;gap:2px}
+.kx-wl-name b{font-size:19px;font-weight:normal;text-shadow:0 1px 1px rgba(0,0,50,.35)}
+.kx-wl-name small{font-size:11px;opacity:.85}
+.kx-wl-welcome{font:italic 54px 'Franklin Gothic Medium','Trebuchet MS',Tahoma,sans-serif;text-shadow:0 2px 3px rgba(0,0,50,.35)}
+.kx-wl-status{font-size:15px;margin-top:6px;opacity:.95}
+.kx-wl-bottom{height:11%;min-height:54px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 30px;background:#00309c;border-top:1px solid #5a7edc;font-size:13px}
+.kx-wl-power{display:flex;align-items:center;gap:8px}
+.kx-wl-power span{width:24px;height:24px;border-radius:5px;background:radial-gradient(circle at 40% 30%,#ff8a5a,#d8401a 70%);border:1px solid #fff;box-shadow:0 1px 2px rgba(0,0,0,.4)}
+.kx-wl-hint{opacity:.85;font-size:11px}
+@media (max-width:700px){.kx-wl-mid{flex-direction:column;justify-content:center;gap:16px}.kx-wl-left{align-items:center;padding:0}.kx-wl-divider{display:none}.kx-wl-right{padding:0;align-items:center;min-height:0}.kx-wl-user{width:260px}.kx-wl-brand b{font-size:34px}.kx-wl-hint{display:none}}
+.kx-boot-logo.is-glitch{animation:kx-logo-glitch .12s steps(2) 6;filter:hue-rotate(150deg) saturate(2.4) contrast(1.4)}
+@keyframes kx-logo-glitch{0%{transform:translate(0,0)}50%{transform:translate(-3px,1px) skewX(8deg)}100%{transform:translate(2px,-1px)}}
+
+/* ── Remote painting (IntroKit.paintIn) ─────────────────────────────── */
+.kx-paint{position:absolute;inset:0;display:grid;overflow:hidden;pointer-events:none}
+.kx-paint i{background:#1b2b44;transition:none}
+.kx-paint i.is-low{background:rgba(40,70,120,.08);-webkit-backdrop-filter:blur(6px) saturate(.35) contrast(1.35);backdrop-filter:blur(6px) saturate(.35) contrast(1.35)}
+.kx-paint i.is-sharp{background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none}
+
+.kx-intro.kx-hj-nocursor,.kx-intro.kx-hj-nocursor *{cursor:none!important}
+/* Nibblo stage 4: the visitor's pet as a user picture (intros/logon.js avatarImg) */
+.kx-wl-avatar.kx-av-img{background-color:#eef3e6;background-size:82%;background-repeat:no-repeat;background-position:center 60%;image-rendering:pixelated}
+.kx-wl-avatar.kx-av-img::after{display:none}

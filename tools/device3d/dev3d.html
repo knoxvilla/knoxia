@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+body{margin:0;font-family:Tahoma,Verdana,"DejaVu Sans",sans-serif}
+.wrap{display:flex;gap:26px;padding:22px 30px;background:url(/work/wallpaper.jpg) center 62%/cover;align-items:flex-start;flex-wrap:wrap;width:1240px}
+.card{display:flex;flex-direction:column;align-items:center;gap:8px}
+.card h3{margin:0;font:bold 14px Tahoma,"DejaVu Sans",sans-serif;color:#fff;text-shadow:0 1px 2px #000;background:rgba(0,0,40,.5);padding:4px 12px;border-radius:3px}
+.row{display:flex;gap:10px;align-items:flex-end}
+img.big{width:340px}
+img.small{width:150px}
+.small-wrap{display:flex;flex-direction:column;align-items:center;font:10px Tahoma,"DejaVu Sans",sans-serif;color:#fff;text-shadow:0 1px 2px #000}
+</style>
+<script type="importmap">{"imports":{"three":"/rt/node_modules/three/build/three.module.js","three/addons/":"/rt/node_modules/three/examples/jsm/"}}</script>
+</head><body>
+<div class="wrap" id="wrap"></div>
+<script src="/work/os/pet-art.js"></script>
+<script src="/rt/devart.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const W = 680, H = 860; // render size (2x of a 340px card)
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = .9;
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envTex = pmrem.fromScene(new RoomEnvironment(renderer), 0.03).texture;
+
+// ── geometry helpers (SVG units, y down; centre of the egg at 120,168) ─────
+const CX = 120, CY = 168;
+const P = (x, y) => [x - CX, -(y - CY)];
+function svgPathShape(cmds) { // only M and C
+  const s = new THREE.Shape(); let i = 0;
+  const t = cmds.replace(/([MCZ])/g, ' $1 ').trim().split(/[\s,]+/);
+  while (i < t.length) {
+    const c = t[i++];
+    if (c === 'M') { s.moveTo(...P(+t[i], +t[i + 1])); i += 2; }
+    else if (c === 'C') { const a = P(+t[i], +t[i + 1]), b = P(+t[i + 2], +t[i + 3]), e = P(+t[i + 4], +t[i + 5]); s.bezierCurveTo(...a, ...b, ...e); i += 6; }
+    else if (c === 'Z') s.closePath();
+  }
+  return s;
+}
+function roundRect(x, y, w, h, r) { // svg coords
+  const s = new THREE.Shape(); const [x0, y0] = P(x, y + h), [x1, y1] = P(x + w, y);
+  s.moveTo(x0 + r, y0); s.lineTo(x1 - r, y0); s.quadraticCurveTo(x1, y0, x1, y0 + r); s.lineTo(x1, y1 - r); s.quadraticCurveTo(x1, y1, x1 - r, y1);
+  s.lineTo(x0 + r, y1); s.quadraticCurveTo(x0, y1, x0, y1 - r); s.lineTo(x0, y0 + r); s.quadraticCurveTo(x0, y0, x0 + r, y0); return s;
+}
+const DEPTH = 26, BULGE = 16;
+const surf = (x, y) => { const d = (x / 104) ** 2 + ((y - 6) / 124) ** 2; return DEPTH / 2 + 12 + BULGE * Math.max(0, 1 - d); }; // front surface height
+function bulgeShell(geo) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    if (z > 0) { const d = (x / 104) ** 2 + ((y - 6) / 124) ** 2; p.setZ(i, z + BULGE * Math.max(0, 1 - d) * Math.min(1, z / (DEPTH / 2 + 12))); }
+  }
+  geo.computeVertexNormals(); return geo;
+}
+function onSurface(geo, lift = 0) { // lay a thin extruded part onto the domed front
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setZ(i, surf(x, y) + lift + p.getZ(i)); }
+  geo.computeVertexNormals(); return geo;
+}
+function capUV(geo, x0, y0, w, h) { // map cap UVs to an svg rect
+  const uv = geo.attributes.uv, p = geo.attributes.position;
+  for (let i = 0; i < uv.count; i++) { const [sx, sy] = [p.getX(i) + CX, CY - p.getY(i)]; uv.setXY(i, (sx - x0) / w, 1 - (sy - y0) / h); }
+}
+// svg markup → canvas texture
+async function svgTexture(markup, w, h, px = 4) {
+  const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup);
+  await img.decode();
+  const cv = document.createElement('canvas'); cv.width = w * px; cv.height = h * px;
+  cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+function noiseTex() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g = cv.getContext('2d'); const d = g.createImageData(256, 256);
+  for (let i = 0; i < d.data.length; i += 4) { const v = 150 + Math.random() * 60; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  g.putImageData(d, 0, 0); const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 3); return t;
+}
+const grain = noiseTex();
+
+async function buildDevice(design, color, species, stage) {
+  const [c1, c2] = PetArt.COLORS[color];
+  const scene = new THREE.Scene(); scene.environment = envTex;
+  const key = new THREE.DirectionalLight(0xffffff, 2.6); key.position.set(-160, 220, 160); scene.add(key);
+  const rim = new THREE.DirectionalLight(0xbfd8ff, 1.2); rim.position.set(160, -40, 60); scene.add(rim);
+  scene.add(new THREE.AmbientLight(0xffffff, .05));
+  const clear = design !== 'gloss';
+  const id = 'x' + Math.round(Math.random() * 1e6);
+
+  // the board inside (clear designs)
+  if (clear) {
+    const tex = await svgTexture(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 300" width="240" height="300"><defs>${defsCommon(id, c1, c2)}</defs>${pcb(id)}</svg>`, 240, 300, 4);
+    const board = new THREE.Mesh(new THREE.ShapeGeometry(svgPathShape(SHELL), 64), new THREE.MeshStandardMaterial({ map: tex, roughness: .55, metalness: .1 }));
+    capUV(board.geometry, 0, 0, 240, 300); board.scale.set(.93, .93, 1); board.position.z = 6; scene.add(board);
+    // a few parts standing up off the board
+    const metal = new THREE.MeshStandardMaterial({ color: 0xd5d9df, metalness: 1, roughness: .25 });
+    const cell = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 3.2, 48), metal); cell.rotation.x = Math.PI / 2; cell.position.set(...P(198, 214), 8); scene.add(cell);
+    const buzz = new THREE.Mesh(new THREE.CylinderGeometry(13, 13, 2.4, 48), new THREE.MeshStandardMaterial({ color: 0xc9a54a, metalness: .8, roughness: .35 })); buzz.rotation.x = Math.PI / 2; buzz.position.set(...P(42, 214), 7.6); scene.add(buzz);
+    [[52, 110], [188, 110], [70, 272], [170, 272]].forEach(([x, y]) => { const s = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.6, 10, 24), metal); s.rotation.x = Math.PI / 2; s.position.set(...P(x, y), 10); scene.add(s); });
+  }
+
+  // shell
+  const shellGeo = bulgeShell(new THREE.ExtrudeGeometry(svgPathShape(SHELL), { depth: DEPTH, bevelEnabled: true, bevelThickness: 12, bevelSize: 9, bevelSegments: 12, curveSegments: 96 }));
+  shellGeo.translate(0, 0, -DEPTH / 2);
+  const shellMat = clear
+    ? new THREE.MeshPhysicalMaterial({ color: new THREE.Color(c1).lerp(new THREE.Color(c2), .25), transmission: .92, thickness: 14, roughness: .12, ior: 1.46, clearcoat: 1, clearcoatRoughness: .04, attenuationColor: new THREE.Color(c1), attenuationDistance: 40, transparent: true })
+    : new THREE.MeshPhysicalMaterial({ color: c1, roughness: .42, roughnessMap: grain, clearcoat: 1, clearcoatRoughness: .03, envMapIntensity: .8 });
+  scene.add(new THREE.Mesh(shellGeo, shellMat));
+  const seamGeo = new THREE.ExtrudeGeometry(svgPathShape(SHELL), { depth: .8, bevelEnabled: true, bevelThickness: .2, bevelSize: 9.6, bevelSegments: 2, curveSegments: 96 });
+  seamGeo.translate(0, 0, -.4); scene.add(new THREE.Mesh(seamGeo, new THREE.MeshStandardMaterial({ color: new THREE.Color(c1).multiplyScalar(.35), roughness: .7 })));
+
+  // faceplate (printed) or sticker frame
+  const facePrinted = design !== 'clear';
+  const screenHole = roundRect(73, 127, 94, 84, 12);
+  let plateShape, plateRect;
+  if (facePrinted) { plateShape = svgPathShape(FACE); plateRect = [41, 68, 158, 172]; }
+  else { plateShape = roundRect(62, 104, 116, 124, 16); plateRect = [62, 104, 116, 124]; }
+  plateShape.holes.push(screenHole);
+  const plateArt = (facePrinted
+    ? `${facePrint(id, design === 'gloss' ? '#f6f0e0' : mix(c2, '#ffffff', .8), c1)}${logo(id, mix(c1, '#000000', design === 'gloss' ? .1 : .2), '#7a705c').replace(/<text x="120" y="290"[^]*$/, '')}${iconRow(120, 117, ['food', 'light', 'play', 'med'], design === 'gloss' ? '#5c5446' : mix(c1, '#000000', .45), '#ffffff')}${iconRow(120, 222, ['bath', 'meter', 'scold', 'call'], design === 'gloss' ? '#5c5446' : mix(c1, '#000000', .45), '#ffffff')}`
+    : `<rect x="62" y="104" width="116" height="124" fill="#f6f3ea"/><text x="120" y="118" text-anchor="middle" font-family="${FONT}" font-weight="bold" font-size="8.5" letter-spacing="1.8" fill="${mix(c1, '#000000', .15)}">NIBBLO</text><text x="120" y="221" text-anchor="middle" font-family="${FONT}" font-size="5.5" letter-spacing="1.4" fill="#8a8272">VIRTUAL PET · 2.0</text>`).replace('<g opacity=".16">', '<g opacity=".3">');
+  const plateTex = await svgTexture(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${plateRect.join(' ')}" width="${plateRect[2]}" height="${plateRect[3]}"><defs>${defsCommon(id, c1, c2)}</defs>${plateArt.replace(/POCKET FRIEND/g, 'NIBBLO')}</svg>`, plateRect[2], plateRect[3], 6);
+  const plateGeo = new THREE.ExtrudeGeometry(plateShape, { depth: 1.2, bevelEnabled: true, bevelThickness: .8, bevelSize: .8, bevelSegments: 4, curveSegments: 96 });
+  capUV(plateGeo, ...plateRect); plateGeo.translate(0, 0, surf(0, 0) - .6); plateGeo.computeVertexNormals(); // flat, raised faceplate (bulging it faceted the big cap triangles)
+  const plateMat = [new THREE.MeshPhysicalMaterial({ map: plateTex, roughness: .45, clearcoat: .5, clearcoatRoughness: .15, envMapIntensity: .55 }), new THREE.MeshStandardMaterial({ color: 0xd9d2c0, roughness: .5 })];
+  scene.add(new THREE.Mesh(plateGeo, plateMat));
+  // the groove: a dark ring just outside the plate
+  const grooveShape = facePrinted ? svgPathShape(FACE) : roundRect(62, 104, 116, 124, 16);
+  const grooveGeo = new THREE.ExtrudeGeometry(grooveShape, { depth: .4, bevelEnabled: true, bevelThickness: .2, bevelSize: 1.6, bevelSegments: 2, curveSegments: 96 });
+  grooveGeo.translate(0, 0, surf(0, 0) - 1.6); scene.add(new THREE.Mesh(grooveGeo, new THREE.MeshStandardMaterial({ color: 0x111111, roughness: .8 })));
+
+  // screen: bezel well, LCD, lens
+  const sx = 120, sy = 169, lz = surf(0, 0) - 6;
+  const well = new THREE.ExtrudeGeometry(roundRect(73, 127, 94, 84, 12), { depth: 8, bevelEnabled: false, curveSegments: 48 });
+  well.translate(0, 0, lz - 1); const wellMesh = new THREE.Mesh(well, new THREE.MeshStandardMaterial({ color: 0x1b2024, roughness: .6 })); scene.add(wellMesh);
+  const lcdCv = document.createElement('canvas'); lcdCv.width = 88 * 8; lcdCv.height = 78 * 8;
+  { const g = lcdCv.getContext('2d'); const grd = g.createLinearGradient(0, 0, 0, lcdCv.height); grd.addColorStop(0, '#c9d6ae'); grd.addColorStop(1, '#a7b78b'); g.fillStyle = grd; g.fillRect(0, 0, lcdCv.width, lcdCv.height);
+    const dots = new Image(); dots.src = lcdDots(species, stage); await dots.decode();
+    const pad = 28, dw = lcdCv.width - pad * 2, dh = lcdCv.height - pad * 2, s = Math.min(dw / dots.width, dh / dots.height), w = dots.width * s, h = dots.height * s;
+    g.globalAlpha = .2; g.filter = 'blur(3px)'; g.drawImage(dots, (lcdCv.width - w) / 2 + 5, (lcdCv.height - h) / 2 + 6, w, h); g.filter = 'none'; g.globalAlpha = 1; g.imageSmoothingEnabled = false;
+    g.drawImage(dots, (lcdCv.width - w) / 2, (lcdCv.height - h) / 2, w, h); }
+  const lcdTex = new THREE.CanvasTexture(lcdCv); lcdTex.colorSpace = THREE.SRGBColorSpace;
+  const lcd = new THREE.Mesh(new THREE.PlaneGeometry(88, 78), new THREE.MeshStandardMaterial({ map: lcdTex, roughness: .9, envMapIntensity: .35 }));
+  lcd.position.set(...P(sx, sy), lz + 7.4); scene.add(lcd);
+  const lens = new THREE.Mesh(new THREE.ShapeGeometry(roundRect(74, 128, 92, 82, 11), 24), new THREE.MeshPhysicalMaterial({ color: 0xffffff, transmission: 1, roughness: .02, thickness: 1, ior: 1.5, clearcoat: 1, clearcoatRoughness: 0, transparent: true, opacity: 1 }));
+  lens.position.z = surf(0, 0) - 1.2; scene.add(lens);
+
+  // buttons in collars
+  const btnMat = clear && design === 'clear'
+    ? new THREE.MeshPhysicalMaterial({ color: 0xf2f2f4, roughness: .45, clearcoat: .3 })
+    : new THREE.MeshPhysicalMaterial({ color: new THREE.Color(c2).lerp(new THREE.Color('#ffffff'), .25), roughness: .2, clearcoat: 1, clearcoatRoughness: .05 });
+  const collarMat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(c1).multiplyScalar(.6), roughness: .4, clearcoat: .6 });
+  [[88, 256], [120, 262], [152, 256]].forEach(([x, y]) => {
+    const [px, py] = P(x, y), z = surf(px, py);
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(10.2, 1.9, 16, 48), collarMat); collar.position.set(px, py, z - .6); scene.add(collar);
+    const pit = new THREE.Mesh(new THREE.CircleGeometry(10.2, 48), new THREE.MeshStandardMaterial({ color: 0x0a0a0a })); pit.position.set(px, py, z - 1.2); scene.add(pit);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(8.6, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), btnMat); dome.rotation.x = Math.PI / 2; dome.scale.set(1, .62, 1); dome.position.set(px, py, z - 1); scene.add(dome);
+  });
+
+  // loop on top + ball chain
+  const loopMat = shellMat;
+  const tab = new THREE.Mesh(new THREE.TorusGeometry(9, 4.2, 20, 40), clear ? new THREE.MeshPhysicalMaterial({ color: c1, roughness: .3, clearcoat: 1 }) : loopMat);
+  tab.position.set(...P(120, 44), 0); scene.add(tab);
+  const ballMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e8, metalness: 1, roughness: .18 });
+  for (let i = 0; i <= 30; i++) { const a = Math.PI * (0.08 + 1.84 * i / 30) + Math.PI / 2; const b = new THREE.Mesh(new THREE.SphereGeometry(2.5, 16, 12), ballMat); b.position.set(Math.cos(a) * 21, P(0, 22)[1] + Math.sin(a) * 19 + 2, 2 * Math.sin(i)); scene.add(b); }
+  const clasp = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 9, 20), ballMat); clasp.position.set(...P(120, 30), 0); scene.add(clasp);
+
+  // camera straight on
+  const cam = new THREE.PerspectiveCamera(17.5, W / H, 10, 3000); cam.position.set(0, 14, 1010); cam.lookAt(0, 14, 0);
+  renderer.render(scene, cam);
+  const url = renderer.domElement.toDataURL('image/png');
+  scene.traverse(o => { o.geometry?.dispose?.(); });
+  return url;
+}
+
+const wrap = document.getElementById('wrap');
+async function card(title, design, big, smalls) {
+  const el = document.createElement('div'); el.className = 'card';
+  el.innerHTML = `<h3>${title}</h3>`;
+  const b = document.createElement('img'); b.className = 'big'; b.src = await buildDevice(design, ...big); el.appendChild(b);
+  const row = document.createElement('div'); row.className = 'row';
+  for (const s of smalls) { const w = document.createElement('div'); w.className = 'small-wrap'; const im = document.createElement('img'); im.className = 'small'; im.src = await buildDevice(design, ...s); w.append(im, s[0]); row.appendChild(w); }
+  el.appendChild(row); wrap.appendChild(el);
+}
+await card('A · Glossy', 'gloss', ['berry', 'fluff', 'adult'], [['teal', 'glub', 'child'], ['smoke', 'groove', 'baby']]);
+await card('C · Clear', 'clear', ['grape', 'dusk', 'adult'], [['ice', 'tuft', 'child'], ['lime', 'moss', 'baby']]);
+await card('A × C · Hybrid', 'hybrid', ['xpblue', 'shard', 'adult'], [['tangerine', 'ember', 'child'], ['berry', 'static', 'baby']]);
+document.body.dataset.done = '1';
+</script>
+</body></html>

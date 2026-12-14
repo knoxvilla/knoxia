@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+body{margin:0;font-family:Tahoma,Verdana,"DejaVu Sans",sans-serif}
+.wrap{display:grid;grid-template-columns:repeat(4,340px);gap:18px 26px;padding:22px 30px 26px;background:url(/work/wallpaper.jpg) center 60%/cover;width:1462px}
+.card{display:flex;flex-direction:column;align-items:center;gap:6px}
+.card img{width:340px;display:block}
+.card h3{margin:0;font:bold 14px Tahoma,"DejaVu Sans",sans-serif;color:#fff;text-shadow:0 1px 2px #000;background:rgba(0,0,40,.55);padding:3px 10px;border-radius:3px}
+.card p{margin:0;width:326px;font:11px/1.4 Tahoma,"DejaVu Sans",sans-serif;color:#fff;text-shadow:0 1px 2px #000;background:rgba(0,0,40,.55);padding:5px 7px;border-radius:3px;min-height:60px}
+.card .tag{font-size:10px;font-weight:bold;color:#ffd34d}
+</style>
+<script type="importmap">{"imports":{"three":"/rt/node_modules/three/build/three.module.js","three/addons/":"/rt/node_modules/three/examples/jsm/"}}</script>
+</head><body>
+<div class="wrap" id="wrap"></div>
+<script src="/work/os/pet-art.js"></script>
+<script src="/rt/devart.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const OUT_W = 680, OUT_H = 860, SS = +(new URLSearchParams(location.search).get('ss') || 2);          // final size and supersampling
+const W = OUT_W * SS, H = OUT_H * SS;
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = .95;
+renderer.shadowMap.enabled = !new URLSearchParams(location.search).has('noshadow'); renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const pmrem = new THREE.PMREMGenerator(renderer);
+
+// ── environments ──────────────────────────────────────────────────────────
+// A product-photo studio: big soft boxes give long clean highlights on gloss.
+const studioEnv = (() => {
+  const s = new THREE.Scene(); s.background = new THREE.Color('#1c1e22');
+  const box = (w, h, pos, k, color = '#ffffff') => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(k), side: THREE.DoubleSide })); m.position.set(...pos); m.lookAt(0, 0, 0); s.add(m); };
+  box(7, 2.6, [-5, 6, 5], 7);            // key softbox, top left
+  box(1.4, 9, [7.5, 0, 3.5], 4.5);       // strip on the right
+  box(9, 1.6, [0, -6.5, 4], 1.4, '#d9e6ff'); // low bounce
+  box(4, 4, [0, 1, -9], 1.1);           // behind
+  box(3, 1, [3, 7, -2], 2.5);           // small top kicker
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshBasicMaterial({ color: '#3a3c40' })); floor.rotation.x = -Math.PI / 2; floor.position.y = -8; s.add(floor);
+  return pmrem.fromScene(s, 0.015).texture;
+})();
+const roomEnv = pmrem.fromScene(new RoomEnvironment(renderer), 0.03).texture;
+const blissEnv = (() => { const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 512; const g = cv.getContext('2d');
+  const sky = g.createLinearGradient(0, 0, 0, 256); sky.addColorStop(0, '#1f5fd6'); sky.addColorStop(1, '#bfe3ff'); g.fillStyle = sky; g.fillRect(0, 0, 1024, 260);
+  g.fillStyle = '#fff'; for (let i = 0; i < 30; i++) { g.globalAlpha = .55; g.beginPath(); g.ellipse((i * 137) % 1024, 70 + (i * 53) % 170, 30 + (i * 29) % 70, 8 + (i * 7) % 14, 0, 0, 7); g.fill(); } g.globalAlpha = 1;
+  const grass = g.createLinearGradient(0, 250, 0, 512); grass.addColorStop(0, '#7ccc3c'); grass.addColorStop(1, '#2c6d12'); g.fillStyle = grass; g.beginPath(); g.moveTo(0, 300); g.bezierCurveTo(300, 230, 700, 250, 1024, 290); g.lineTo(1024, 512); g.lineTo(0, 512); g.fill();
+  g.fillStyle = '#fffbe6'; g.beginPath(); g.arc(300, 70, 22, 0, 7); g.fill();
+  const t = new THREE.CanvasTexture(cv); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; return pmrem.fromEquirectangular(t).texture; })();
+
+// ── geometry (SVG units, centre 120,168) ──────────────────────────────────
+const CX = 120, CY = 168;
+const P = (x, y) => [x - CX, -(y - CY)];
+function svgPathShape(cmds, scale = 1, cx = CX, cy = CY) {
+  const s = new THREE.Shape(); let i = 0;
+  const Q = (x, y) => P(cx + (x - cx) * scale, cy + (y - cy) * scale);
+  const t = cmds.replace(/([MCZ])/g, ' $1 ').trim().split(/[\s,]+/);
+  while (i < t.length) { const c = t[i++];
+    if (c === 'M') { s.moveTo(...Q(+t[i], +t[i + 1])); i += 2; }
+    else if (c === 'C') { const a = Q(+t[i], +t[i + 1]), b = Q(+t[i + 2], +t[i + 3]), e = Q(+t[i + 4], +t[i + 5]); s.bezierCurveTo(...a, ...b, ...e); i += 6; }
+    else if (c === 'Z') s.closePath(); }
+  return s;
+}
+function roundRect(x, y, w, h, r) {
+  const s = new THREE.Shape(); const [x0, y0] = P(x, y + h), [x1, y1] = P(x + w, y);
+  s.moveTo(x0 + r, y0); s.lineTo(x1 - r, y0); s.quadraticCurveTo(x1, y0, x1, y0 + r); s.lineTo(x1, y1 - r); s.quadraticCurveTo(x1, y1, x1 - r, y1);
+  s.lineTo(x0 + r, y1); s.quadraticCurveTo(x0, y1, x0, y1 - r); s.lineTo(x0, y0 + r); s.quadraticCurveTo(x0, y0, x0 + r, y0); return s;
+}
+const DEPTH = 26, BULGE = 16;
+const surf = (x, y) => { const d = (x / 104) ** 2 + ((y - 6) / 124) ** 2; return DEPTH / 2 + 12 + BULGE * Math.max(0, 1 - d); };
+function bulge(geo) { const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); if (z > 0) { const d = (x / 104) ** 2 + ((y - 6) / 124) ** 2; p.setZ(i, z + BULGE * Math.max(0, 1 - d) * Math.min(1, z / (DEPTH / 2 + 12))); } }
+  geo.computeVertexNormals(); return geo; }
+function capUV(geo, x0, y0, w, h) { const uv = geo.attributes.uv, p = geo.attributes.position;
+  for (let i = 0; i < uv.count; i++) { const sx = p.getX(i) + CX, sy = CY - p.getY(i); uv.setXY(i, (sx - x0) / w, 1 - (sy - y0) / h); } }
+const TOP = surf(0, 0);
+const FACE_C = [120, 154];
+const FACE_RECT = [41, 68, 158, 172];
+
+// ── textures ──────────────────────────────────────────────────────────────
+let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+function canvasTex(w, h, draw, srgb = true) { const cv = document.createElement('canvas'); cv.width = w; cv.height = h; draw(cv.getContext('2d'), w, h); const t = new THREE.CanvasTexture(cv); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; }
+async function svgImg(markup) { const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup); await img.decode(); return img; }
+const imgCache = {}; async function loadImg(src) { if (!imgCache[src]) { const i = new Image(); i.src = src; await i.decode(); imgCache[src] = i; } return imgCache[src]; }
+function noiseMap(rep = 3, lo = 150, hi = 210) { const t = canvasTex(256, 256, (g) => { const d = g.createImageData(256, 256); for (let i = 0; i < d.data.length; i += 4) { const v = lo + rnd() * (hi - lo); d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; } g.putImageData(d, 0, 0); }, false); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); return t; }
+// orange peel: the faint bumpy texture all molded plastic has (breaks up reflections like the real thing)
+const orangePeel = (() => { const N = 512, cv = document.createElement('canvas'); cv.width = cv.height = N; const g = cv.getContext('2d');
+  const h = new Float32Array(N * N); for (let k = 0; k < 700; k++) { const cx = rnd() * N, cy = rnd() * N, r = 3 + rnd() * 9, a = (rnd() - .5) * 2; for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) { const d = (x * x + y * y) / (r * r); if (d > 1) continue; const xx = (Math.floor(cx + x) + N) % N, yy = (Math.floor(cy + y) + N) % N; h[yy * N + xx] += a * (1 - d) ** 2; } }
+  const img = g.createImageData(N, N); for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, dx = h[y * N + (x + 1) % N] - h[y * N + (x - 1 + N) % N], dy = h[((y + 1) % N) * N + x] - h[((y - 1 + N) % N) * N + x]; const nx = -dx, ny = -dy, nz = 1, l = Math.hypot(nx, ny, nz); img.data[i * 4] = (nx / l * .5 + .5) * 255; img.data[i * 4 + 1] = (ny / l * .5 + .5) * 255; img.data[i * 4 + 2] = (nz / l * .5 + .5) * 255; img.data[i * 4 + 3] = 255; }
+  g.putImageData(img, 0, 0); const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(2, 2); return t; })();
+
+async function lcdTexture({ bg = ['#c9d6ae', '#a7b78b'], ink = [28, 38, 26], glow = false, crack = false }, species, stage) {
+  const g = PetArt.compose({ species, stage, size: { baby: .7, child: .86, adult: 1 }[stage] }), pal = PetArt.lcdPal(species);
+  const cols = 26, rows = 24, D = 22, cv = document.createElement('canvas'); cv.width = 88 * 8; cv.height = 78 * 8;
+  const x = cv.getContext('2d'); const grd = x.createLinearGradient(0, 0, 0, cv.height); grd.addColorStop(0, bg[0]); grd.addColorStop(1, bg[1]); x.fillStyle = grd; x.fillRect(0, 0, cv.width, cv.height);
+  // the inner shadow of the bezel falling on the LCD
+  const sh = x.createLinearGradient(0, 0, 0, 40); sh.addColorStop(0, 'rgba(0,0,0,.28)'); sh.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = sh; x.fillRect(0, 0, cv.width, 40);
+  const ox = (cv.width - cols * D) / 2, oy = (cv.height - rows * D) / 2, a = [.06, .24, .64, 1];
+  const pass = (dx, dy, mul, blur) => { x.filter = blur ? 'blur(3px)' : 'none'; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const col = g[r]?.[c - 1]; const lv = col ? PetArt.lcdLevel(col, pal) : 0; x.fillStyle = `rgba(${ink.join(',')},${a[lv] * mul})`; x.fillRect(ox + c * D + 2 + dx, oy + r * D + 2 + dy, D - 4, D - 4); } };
+  if (!glow) pass(4, 5, .25, true); pass(0, 0, 1, false); x.filter = 'none';
+  if (crack) { x.strokeStyle = 'rgba(255,255,255,.9)'; x.lineWidth = 3; x.shadowColor = 'rgba(0,0,0,.5)'; x.shadowBlur = 3; const br = (px, py, an, l, d) => { if (d > 4 || l < 10) return; const x2 = px + Math.cos(an) * l, y2 = py + Math.sin(an) * l; x.beginPath(); x.moveTo(px, py); x.lineTo(x2, y2); x.stroke(); br(x2, y2, an + (rnd() - .5) * .8, l * .74, d + 1); if (rnd() < .6) br(x2, y2, an + (rnd() < .5 ? -1 : 1) * (.5 + rnd() * .6), l * .5, d + 1); }; br(cv.width * .97, cv.height * .03, 2.35, 150, 0); br(cv.width * .97, cv.height * .03, 1.95, 120, 0); x.shadowBlur = 0; }
+  if (glow) { x.globalCompositeOperation = 'lighter'; x.filter = 'blur(8px)'; x.globalAlpha = .6; x.drawImage(cv, 0, 0); x.filter = 'none'; x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function arcLogo(id, text, fill, { size = 11, spacing = 2.4, font = FONT, weight = 'bold', y = 0, extra = '' } = {}) {
+  return `<path id="${id}arc" d="M60 ${119 + y} C76 ${80 + y} 164 ${80 + y} 180 ${119 + y}" fill="none"/>
+  <text font-family="${font}" font-weight="${weight}" font-size="${size}" letter-spacing="${spacing}" fill="${fill}" ${extra}><textPath href="#${id}arc" startOffset="50%" text-anchor="middle">${text}</textPath></text>`;
+}
+const icons = (ink, chip, chipOp = .75) => (iconRow(120, 117, ['food', 'light', 'play', 'med'], ink, chip) + iconRow(120, 222, ['bath', 'meter', 'scold', 'call'], ink, chip)).replace(/opacity="\.75"/g, `opacity="${chipOp}"`);
+const physical = o => new THREE.MeshPhysicalMaterial(o.transmission > 0 ? { transparent: true, ...o } : o);
+const standard = o => new THREE.MeshStandardMaterial(o);
+const plastic = (o = {}) => physical({ roughness: .32, clearcoat: 1, clearcoatRoughness: .05, normalMap: orangePeel, normalScale: new THREE.Vector2(.12, .12), clearcoatNormalMap: orangePeel, clearcoatNormalScale: new THREE.Vector2(.06, .06), ...o });
+function glowSprite(color, size, opacity = 1) { const t = canvasTex(128, 128, (g) => { const r = g.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(.3, 'rgba(255,255,255,.45)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); });
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, color, blending: THREE.AdditiveBlending, transparent: true, opacity, depthWrite: false })); s.scale.set(size, size, 1); return s; }
+function sparkleSprite(size) { const t = canvasTex(128, 128, (g) => { g.translate(64, 64); const r = g.createRadialGradient(0, 0, 0, 0, 0, 20); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(-64, -64, 128, 128); g.fillStyle = '#fff'; [0, Math.PI / 2].forEach(a => { g.save(); g.rotate(a); g.beginPath(); g.moveTo(-60, 0); g.quadraticCurveTo(0, -3, 60, 0); g.quadraticCurveTo(0, 3, -60, 0); g.fill(); g.restore(); }); });
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); s.scale.set(size, size, 1); return s; }
+function ellipsePts(n, rx, ry) { const a = []; for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2; a.push([Math.cos(t) * rx, Math.sin(t) * ry]); } return a; }
+
+// ── charms (each theme hangs one off the loop) ───────────────────────────
+const CHARMS = {
+  droplet: () => { const pts = []; for (let i = 0; i <= 24; i++) { const t = i / 24; const y = -9 + t * 22; const r = t < .55 ? Math.sin(t / .55 * Math.PI / 2 + 0) * 7 * Math.sqrt(1 - (1 - t / .55) ** 2 * 0) : 7 * (1 - (t - .55) / .45) ** 1.4; pts.push(new THREE.Vector2(Math.max(.01, r), y)); }
+    const g = new THREE.Group(); const d = new THREE.Mesh(new THREE.LatheGeometry(pts, 48), physical({ color: '#8ff0ff', transmission: 1, thickness: 8, roughness: 0, ior: 1.33, clearcoat: 1, attenuationColor: new THREE.Color('#2ac8e8'), attenuationDistance: 14 })); g.add(d);
+    const b = new THREE.Mesh(new THREE.SphereGeometry(1.6, 16, 12), physical({ color: '#fff', transmission: 1, roughness: 0, thickness: .3, iridescence: 1 })); b.position.set(1.5, -2, 2); g.add(b); g.userData.hang = 13; return g; },
+  crt: () => { const g = new THREE.Group(); const beige = plastic({ color: '#e7e1cf', roughness: .45 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(18, 15, 13), beige); g.add(body); const scr = new THREE.Mesh(new THREE.PlaneGeometry(13, 10), standard({ color: '#2a64d0', emissive: '#3c7bff', emissiveIntensity: .9, map: canvasTex(130, 100, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#4f8dff'); gr.addColorStop(.62, '#bfe3ff'); gr.addColorStop(.63, '#6cc83a'); gr.addColorStop(1, '#2f7d16'); c.fillStyle = gr; c.fillRect(0, 0, w, h); }) }));
+    scr.position.set(0, .8, 6.6); g.add(scr); const base = new THREE.Mesh(new THREE.BoxGeometry(12, 3, 10), beige); base.position.y = -9; g.add(base); g.userData.hang = 9; return g; },
+  tag03: () => { const g = new THREE.Group(); const shape = new THREE.Shape(); shape.moveTo(-8, -12); shape.lineTo(8, -12); shape.lineTo(8, 8); shape.lineTo(3, 13); shape.lineTo(-3, 13); shape.lineTo(-8, 8); shape.lineTo(-8, -12); const hole = new THREE.Path(); hole.absarc(0, 8, 2.2, 0, Math.PI * 2, true); shape.holes.push(hole);
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: 1.6, bevelEnabled: true, bevelThickness: .5, bevelSize: .5, bevelSegments: 3 }); const uv = geo.attributes.uv, p = geo.attributes.position; for (let i = 0; i < uv.count; i++) uv.setXY(i, (p.getX(i) + 8) / 16, (p.getY(i) + 12) / 25);
+    const tex = canvasTex(160, 250, (c, w, h) => { c.fillStyle = '#ff4a1c'; c.fillRect(0, 0, w, h); c.fillStyle = '#fff'; c.font = 'bold 86px Helvetica, DejaVu Sans, sans-serif'; c.textAlign = 'center'; c.fillText('03', w / 2, h * .72); c.fillRect(20, h * .82, w - 40, 6); });
+    g.add(new THREE.Mesh(geo, [physical({ map: tex, roughness: .35, metalness: .3, clearcoat: .5 }), standard({ color: '#c93a14', roughness: .4 })])); g.userData.hang = 11; return g; },
+  keyDie: () => { const g = new THREE.Group(); const rust = standard({ color: '#9a6a3a', metalness: .8, roughness: .7, map: canvasTex(64, 64, (c) => { c.fillStyle = '#8a5a2a'; c.fillRect(0, 0, 64, 64); for (let i = 0; i < 300; i++) { c.fillStyle = `rgba(${rnd() < .5 ? '60,30,10' : '190,150,90'},${rnd() * .6})`; c.fillRect(rnd() * 64, rnd() * 64, 2, 2); } }) });
+    const bow = new THREE.Mesh(new THREE.TorusGeometry(4.5, 1.6, 12, 24), rust); g.add(bow); const shaft = new THREE.Mesh(new THREE.BoxGeometry(2.4, 16, 1.6), rust); shaft.position.y = -12; g.add(shaft);
+    [[-17, 2.4], [-14, 1.6], [-19.4, 1.8]].forEach(([y, w]) => { const t = new THREE.Mesh(new THREE.BoxGeometry(w + 1.2, 1.6, 1.6), rust); t.position.set(1.6 + w / 2, y, 0); g.add(t); });
+    g.rotation.z = -.35;
+    const die = new THREE.Mesh(new THREE.BoxGeometry(8, 8, 8, 1, 1, 1), physical({ color: '#d42a2a', roughness: .3, clearcoat: 1 })); die.position.set(-9, -6, 2); die.rotation.set(.5, .6, .2); g.add(die);
+    const pip = standard({ color: '#fff' }); [[0, 0], [-2, 2], [2, -2]].forEach(([a, b]) => { const s = new THREE.Mesh(new THREE.SphereGeometry(.8, 10, 8), pip); s.position.set(a, b, 4.05); die.add(s); }); g.userData.hang = 6; return g; },
+  floppy: () => { const g = new THREE.Group(); const body = new THREE.Mesh(new THREE.BoxGeometry(18, 18, 2.2), plastic({ color: '#1d1d22', roughness: .5 })); g.add(body);
+    const shutter = new THREE.Mesh(new THREE.BoxGeometry(9, 6.5, 2.5), standard({ color: '#c9ccd2', metalness: 1, roughness: .25 })); shutter.position.set(1, 5.6, 0); g.add(shutter);
+    const label = new THREE.Mesh(new THREE.PlaneGeometry(14, 8), standard({ map: canvasTex(140, 80, (c, w, h) => { c.fillStyle = '#f2efe4'; c.fillRect(0, 0, w, h); c.strokeStyle = '#c33'; c.lineWidth = 2; c.beginPath(); c.moveTo(6, 18); c.lineTo(w - 6, 18); c.stroke(); c.fillStyle = '#123'; c.font = 'bold 26px Courier New, DejaVu Sans Mono, monospace'; c.fillText('A:', 10, 52); c.font = '13px Courier New, DejaVu Sans Mono, monospace'; c.fillText('take_07', 52, 52); }), roughness: .8 }));
+    label.position.set(0, -4, 1.15); g.add(label); g.userData.hang = 10; return g; },
+  butterfly: () => { const g = new THREE.Group(); const wingTex = canvasTex(128, 128, (c, w, h) => { const r = c.createRadialGradient(30, 70, 4, 50, 60, 70); r.addColorStop(0, '#ffffff'); r.addColorStop(.4, '#ff9ee0'); r.addColorStop(1, '#8a5cff'); c.fillStyle = r; c.beginPath(); c.moveTo(0, 64); c.bezierCurveTo(30, -10, 128, 0, 110, 60); c.bezierCurveTo(128, 100, 60, 128, 0, 64); c.fill(); c.fillStyle = 'rgba(255,255,255,.8)'; [[60, 40, 6], [80, 70, 4], [45, 85, 5]].forEach(([x, y, rr]) => { c.beginPath(); c.arc(x, y, rr, 0, 7); c.fill(); }); });
+    const wingMat = physical({ map: wingTex, transparent: true, alphaTest: .1, side: THREE.DoubleSide, iridescence: 1, iridescenceIOR: 1.8, roughness: .2, metalness: .3, clearcoat: 1 });
+    [1, -1].forEach(sx => { const w = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), wingMat); w.scale.x = sx; w.position.set(sx * 7.5, 0, 0); w.rotation.y = sx * .45; g.add(w); });
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(1.2, 10, 6, 12), physical({ color: '#ff5fbf', roughness: .1, clearcoat: 1 })); g.add(body); g.rotation.z = .25; g.userData.hang = 8; return g; },
+  orb: () => { const g = new THREE.Group(); const glass = new THREE.Mesh(new THREE.SphereGeometry(8, 48, 32), physical({ color: '#bfefff', transmission: 1, roughness: .02, thickness: 10, ior: 1.5, clearcoat: 1 })); g.add(glass);
+    const core = new THREE.Mesh(new THREE.TorusKnotGeometry(3, .7, 80, 10, 2, 3), standard({ color: '#38ffd2', emissive: '#19e3c0', emissiveIntensity: 2.4 })); g.add(core); g.userData.hang = 9; return g; },
+};
+
+// ── the themes ────────────────────────────────────────────────────────────
+const THEMES = [
+ { key: 'aero', name: 'Frutiger Aero', species: ['glub', 'adult'], env: 'studio', charm: 'droplet',
+   desc: 'A clear aqua shell filled with water: a little goldfish, a leaf and streams of iridescent bubbles drifting up. A sky-and-meadow faceplate with sun flare and bokeh, aqua jelly buttons, clear beads, and a water-drop charm.',
+   shell: () => physical({ color: '#8ff0fa', transmission: .96, thickness: 18, roughness: .04, ior: 1.38, clearcoat: 1, clearcoatRoughness: .02, attenuationColor: new THREE.Color('#14b4d8'), attenuationDistance: 55, iridescence: .3, normalMap: orangePeel, normalScale: new THREE.Vector2(.05, .05) }),
+   interior: (scene) => {
+     const water = new THREE.Mesh(new THREE.ShapeGeometry(svgPathShape(SHELL, .93), 64), standard({ map: canvasTex(240, 300, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#e8fdff'); gr.addColorStop(.4, '#6fdaf0'); gr.addColorStop(1, '#0b6aa5'); g.fillStyle = gr; g.fillRect(0, 0, w, h); g.globalAlpha = .3; g.strokeStyle = '#fff'; for (let i = 0; i < 14; i++) { g.lineWidth = 1 + rnd() * 2; g.beginPath(); const y = 20 + i * 20; g.moveTo(0, y); for (let x = 0; x <= w; x += 8) g.lineTo(x, y + Math.sin(x / 16 + i) * 3); g.stroke(); } g.globalAlpha = 1; const caust = g.createRadialGradient(80, 60, 0, 80, 60, 90); caust.addColorStop(0, 'rgba(255,255,255,.6)'); caust.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = caust; g.fillRect(0, 0, w, h); }), roughness: .35 }));
+     capUV(water.geometry, 0, 0, 240, 300); water.position.z = 3; scene.add(water);
+     const bub = physical({ color: '#ffffff', transmission: 1, roughness: 0, thickness: .4, ior: 1.15, iridescence: 1, iridescenceIOR: 1.3, iridescenceThicknessRange: [200, 600] });
+     const streams = [[-70, -70], [76, -80], [-56, 10], [80, 0]];
+     streams.forEach(([sx, sy]) => { for (let k = 0; k < 8; k++) { const r = .9 + k * .45 + rnd() * .5; const s = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), bub); s.position.set(sx + Math.sin(k * 1.3) * 4, sy + k * 11, 8 + rnd() * 14); scene.add(s); } });
+     for (let i = 0; i < 18; i++) { const r = 1 + rnd() ** 2 * 5; const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * .85; const s = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), bub); s.position.set(Math.cos(a) * d * 96, Math.sin(a) * d * 112, 8 + rnd() * 18); scene.add(s); }
+     // goldfish
+     const fish = new THREE.Group(); const fm = physical({ color: '#ff8a1c', roughness: .25, clearcoat: 1, sheen: 1, sheenColor: new THREE.Color('#ffd28a') });
+     const body = new THREE.Mesh(new THREE.SphereGeometry(7, 32, 20), fm); body.scale.set(1.5, .9, .7); fish.add(body);
+     const tailShape = new THREE.Shape(); tailShape.moveTo(0, 0); tailShape.quadraticCurveTo(-8, 8, -13, 9); tailShape.quadraticCurveTo(-9, 0, -13, -9); tailShape.quadraticCurveTo(-8, -8, 0, 0);
+     const tail = new THREE.Mesh(new THREE.ExtrudeGeometry(tailShape, { depth: .6, bevelEnabled: false }), physical({ color: '#ffb35c', roughness: .3, transmission: .4, thickness: 1, side: THREE.DoubleSide })); tail.position.x = -9; fish.add(tail);
+     const eye = new THREE.Mesh(new THREE.SphereGeometry(1.3, 12, 8), standard({ color: '#111' })); eye.position.set(6.5, 1.8, 3.6); fish.add(eye);
+     const eyeHi = new THREE.Mesh(new THREE.SphereGeometry(.45, 8, 6), standard({ color: '#fff', emissive: '#fff' })); eyeHi.position.set(6.9, 2.2, 4.6); fish.add(eyeHi);
+     fish.position.set(-62, -58, 14); fish.rotation.z = .18; scene.add(fish);
+     const leaf = new THREE.Mesh(new THREE.PlaneGeometry(22, 12), physical({ side: THREE.DoubleSide, transparent: true, alphaTest: .2, roughness: .4, transmission: .3, map: canvasTex(220, 120, (g, w, h) => { g.fillStyle = '#5fd02a'; g.beginPath(); g.moveTo(4, h / 2); g.quadraticCurveTo(w / 2, -10, w - 4, h / 2); g.quadraticCurveTo(w / 2, h + 10, 4, h / 2); g.fill(); g.strokeStyle = '#2f8a10'; g.lineWidth = 3; g.beginPath(); g.moveTo(4, h / 2); g.lineTo(w - 10, h / 2); g.stroke(); for (let i = 1; i < 6; i++) { g.beginPath(); g.moveTo(i * 34, h / 2); g.lineTo(i * 34 + 18, h / 2 - 22); g.moveTo(i * 34, h / 2); g.lineTo(i * 34 + 18, h / 2 + 22); g.stroke(); } }) }));
+     leaf.position.set(70, 92, 16); leaf.rotation.set(.3, .4, -.6); scene.add(leaf);
+   },
+   plate: { bg: (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#2fa7f5'); gr.addColorStop(.5, '#dff6ff'); gr.addColorStop(.58, '#9ee863'); gr.addColorStop(1, '#2f8a14'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+       const flare = g.createRadialGradient(w * .78, h * .14, 0, w * .78, h * .14, w * .45); flare.addColorStop(0, 'rgba(255,255,240,1)'); flare.addColorStop(.12, 'rgba(255,255,220,.7)'); flare.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = flare; g.fillRect(0, 0, w, h);
+       for (let i = 0; i < 26; i++) { g.fillStyle = `rgba(255,255,255,${.08 + rnd() * .22})`; g.beginPath(); g.arc(rnd() * w, rnd() * h * .6, 6 + rnd() * 30, 0, 7); g.fill(); }
+       g.strokeStyle = '#3d9e1a'; g.lineWidth = 3; for (let i = 0; i < 240; i++) { const x = rnd() * w, y = h * .62 + rnd() * h * .4; g.beginPath(); g.moveTo(x, y + 30); g.quadraticCurveTo(x + (rnd() - .5) * 10, y + 10, x + (rnd() - .5) * 16, y); g.stroke(); } },
+     art: id => `${[[58, 108, 8], [182, 118, 10], [62, 198, 6], [184, 196, 8], [96, 92, 4]].map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff" fill-opacity=".2" stroke="#fff" stroke-opacity=".85" stroke-width=".7"/><ellipse cx="${x - r * .35}" cy="${y - r * .42}" rx="${r * .38}" ry="${r * .2}" fill="#fff" opacity=".95"/>`).join('')}
+       ${arcLogo(id, 'NIBBLO', '#ffffff', { size: 12.5, spacing: 2.6, extra: 'stroke="#0f7fc0" stroke-width="1" paint-order="stroke"' })}${icons('#0d6e9e', '#ffffff', .82)}`,
+     mat: t => physical({ map: t, roughness: .1, clearcoat: 1, clearcoatRoughness: .02 }) },
+   lcd: { bg: ['#dcf6f4', '#a9d8d0'], ink: [10, 50, 70] },
+   button: () => physical({ color: '#5ce86a', roughness: .03, transmission: .55, thickness: 5, clearcoat: 1, clearcoatRoughness: 0, ior: 1.4, attenuationColor: new THREE.Color('#1fa83a'), attenuationDistance: 6 }),
+   collar: () => physical({ color: '#effcff', roughness: .08, clearcoat: 1, transmission: .5, thickness: 2 }),
+   chain: () => physical({ color: '#bff3ff', transmission: .55, roughness: .03, thickness: 3, ior: 1.5, iridescence: .8, clearcoat: 1 }) },
+
+ { key: 'luna', name: 'Windows XP', species: ['fluff', 'adult'], env: 'studio', charm: 'crt',
+   desc: 'Luna blue with the taskbar\'s glossy band across the top. Bliss on the faceplate, a tiny taskbar along its bottom (start button, tray, 23:47), a blue gel square, a green "start" pill and a red X for buttons, and a little beige CRT charm.',
+   shell: () => plastic({ color: '#ffffff', roughness: .26 }),
+   shellMap: () => canvasTex(480, 600, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#77a6ff'); gr.addColorStop(.14, '#3d78ee'); gr.addColorStop(.16, '#2a62e0'); gr.addColorStop(.75, '#1d4cc8'); gr.addColorStop(1, '#123a9e'); g.fillStyle = gr; g.fillRect(0, 0, w, h); const hl = g.createLinearGradient(0, 0, w, 0); hl.addColorStop(0, 'rgba(255,255,255,0)'); hl.addColorStop(.5, 'rgba(255,255,255,.12)'); hl.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = hl; g.fillRect(0, 0, w, h * .15); }),
+   plate: { bg: async (g, w, h) => { const img = await loadImg('/work/wallpaper.jpg'); const s = Math.max(w / img.width, h / img.height) * 1.25; g.drawImage(img, (w - img.width * s) / 2 - w * .1, (h - img.height * s) / 2 + h * .05, img.width * s, img.height * s);
+       const tb = g.createLinearGradient(0, h * .9, 0, h); tb.addColorStop(0, '#3a80f3'); tb.addColorStop(.1, '#245edb'); tb.addColorStop(1, '#1941a5'); g.fillStyle = tb; g.fillRect(0, h * .905, w, h * .095); },
+     art: id => `${arcLogo(id, 'Nibblo', '#ffffff', { size: 15, spacing: 1, font: 'Trebuchet MS,DejaVu Sans,sans-serif', extra: 'stroke="#0d3a9e" stroke-width="1.5" paint-order="stroke" font-style="italic"' })}
+       <rect x="140" y="92" width="24" height="8" rx="4" fill="#f08a1c"/><text x="152" y="98.4" text-anchor="middle" font-family="${FONT}" font-size="5" font-weight="bold" fill="#fff">XP</text>
+       <rect x="70" y="225.6" width="20" height="9.6" rx="4.8" fill="#3fa83a"/><text x="80" y="232.6" text-anchor="middle" font-family="Trebuchet MS,DejaVu Sans,sans-serif" font-style="italic" font-weight="bold" font-size="5.4" fill="#fff">start</text>
+       <rect x="150" y="225.8" width="22" height="9.2" fill="#0f8ae4"/><text x="161" y="232.2" text-anchor="middle" font-family="${FONT}" font-size="4.4" fill="#fff">23:47</text>${icons('#ffffff', '#1f56c9', .85)}`,
+     mat: t => physical({ map: t, roughness: .26, clearcoat: .9, clearcoatRoughness: .08 }) },
+   button: i => physical({ color: ['#3a7cf0', '#3fa83a', '#e2593b'][i], roughness: .08, clearcoat: 1, clearcoatRoughness: .02 }),
+   buttonShape: ['square', 'pill', 'x'], pillText: 'start',
+   collar: () => physical({ color: '#e7eefb', roughness: .2, metalness: .3, clearcoat: 1 }),
+   chain: () => standard({ color: '#e3e7ec', metalness: 1, roughness: .16 }) },
+
+ { key: 'vista', name: 'Vista Aero', species: ['dusk', 'adult'], env: 'studio', charm: 'orb',
+   desc: 'Rebuilt: a smoked, frosted Aero-glass shell with aurora light ribbons glowing inside it. The faceplate is a tinted glass panel with the signature gloss sheen over its top half and a cyan rim glow. The middle button is a real start orb (black glass with a glowing swirl), and a glass orb charm hangs on the chain.',
+   shell: () => physical({ color: '#9cc4d2', transmission: .95, thickness: 14, roughness: .16, ior: 1.5, clearcoat: 1, clearcoatRoughness: .02, attenuationColor: new THREE.Color('#3a6a7a'), attenuationDistance: 60 }),
+   interior: (scene) => {
+     const ribbon = (pts, color, w, z) => { const curve = new THREE.CatmullRomCurve3(pts.map(([x, y], i) => new THREE.Vector3(x, y, z + Math.sin(i) * 2)));
+       const geo = new THREE.TubeGeometry(curve, 120, w, 8, false); geo.scale(1, 1, .25); scene.add(new THREE.Mesh(geo, standard({ color, emissive: color, emissiveIntensity: 5, transparent: true, opacity: .95 }))); };
+     ribbon([[-88, -30], [-50, -6], [-10, -46], [40, -18], [86, -50]], '#19e3c0', 7, 8);
+     ribbon([[-80, -62], [-44, -36], [0, -76], [50, -46], [76, -72]], '#3a8dff', 5, 7);
+     ribbon([[-90, -10], [-40, 14], [20, -26], [64, 2], [92, -20]], '#9cff6a', 2.6, 9);
+     ribbon([[-74, 70], [-40, 96], [10, 70], [56, 100], [74, 80]], '#3a8dff', 3, 7);
+     const back = new THREE.Mesh(new THREE.ShapeGeometry(svgPathShape(SHELL, .93), 64), standard({ color: '#03070b', roughness: .8 })); back.position.z = 2; scene.add(back);
+   },
+   plate: { bg: (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#1d4a5e'); gr.addColorStop(1, '#071c26'); g.fillStyle = gr; g.fillRect(0, 0, w, h); const sw = (c, y0, a, wd) => { g.save(); g.globalAlpha = a; g.filter = 'blur(14px)'; g.strokeStyle = c; g.lineWidth = wd; g.beginPath(); g.moveTo(-40, h * y0); g.bezierCurveTo(w * .3, h * (y0 - .3), w * .7, h * (y0 + .25), w + 40, h * (y0 - .1)); g.stroke(); g.restore(); }; sw('#19e3c0', .7, .55, 60); sw('#3a8dff', .6, .5, 40); },
+     art: id => `${arcLogo(id, 'Nibblo', '#ffffff', { size: 13, spacing: 1.5, font: 'Segoe UI,DejaVu Sans,sans-serif', weight: 'normal', extra: 'style="filter:drop-shadow(0 0 2px #6fe8ff)"' })}${icons('#e6fbff', '#ffffff', .1)}`,
+     mat: t => physical({ map: t, roughness: .12, transmission: .35, thickness: 2, clearcoat: 1, clearcoatRoughness: 0, emissive: '#ffffff', emissiveMap: t, emissiveIntensity: .25 }),
+     sheen: true, rimGlow: '#6fe8ff' },
+   lcd: { bg: ['#e4f4fb', '#b4d4e2'], ink: [10, 28, 44] }, lcdEmissive: .25,
+   button: i => i === 1 ? 'orb' : physical({ color: '#7fdcff', transmission: .7, thickness: 5, roughness: .02, clearcoat: 1, ior: 1.5, emissive: '#0d5a78', emissiveIntensity: .8 }),
+   buttonShape: ['dome', 'orb', 'dome'],
+   collar: () => physical({ color: '#0d1a20', roughness: .05, metalness: .8, clearcoat: 1 }),
+   chain: () => standard({ color: '#2a3238', metalness: 1, roughness: .12 }) },
+
+ { key: 'dorfic', name: 'DORFic', species: ['tuft', 'adult'], env: 'studio', charm: 'tag03',
+   desc: 'Sun-bleached matte white with molded parallel ribs along the left flank and orange-red wayfinding stripes. A polished steel bezel ring around the screen, a technical-sign faceplate (grid, UNIT 03 / SECTOR K, pictograms), brushed steel buttons in orange rings, and an anodised 03 tag.',
+   shell: () => physical({ color: '#ffffff', roughness: .58, roughnessMap: noiseMap(4, 170, 200), clearcoat: .15, clearcoatRoughness: .5, normalMap: orangePeel, normalScale: new THREE.Vector2(.18, .18) }),
+   shellMap: () => canvasTex(480, 600, (g, w, h) => { g.fillStyle = '#f2f1ed'; g.fillRect(0, 0, w, h); g.save(); g.translate(w * .2, h * .95); g.rotate(-Math.PI / 5); for (let i = 0; i < 4; i++) { g.fillStyle = i === 1 ? '#ff4a1c' : '#ff6a35'; g.fillRect(-60, -i * 26 - 18, w * 1.3, i === 1 ? 14 : 5); } g.restore(); }),
+   ribs: true,
+   plate: { bg: (g, w, h) => { g.fillStyle = '#fbfbf8'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(0,0,0,.07)'; g.lineWidth = 2; for (let x = 0; x < w; x += 24) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } for (let y = 0; y < h; y += 24) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } },
+     art: id => `<rect x="41" y="226" width="158" height="5" fill="#ff4a1c"/><rect x="41" y="233" width="158" height="1.6" fill="#ff4a1c"/>
+       <text x="120" y="96" text-anchor="middle" font-family="Helvetica,Arial,DejaVu Sans,sans-serif" font-weight="bold" font-size="14" letter-spacing="-.4" fill="#111">nibblo</text>
+       <text x="120" y="104" text-anchor="middle" font-family="Helvetica,DejaVu Sans,sans-serif" font-size="4.6" fill="#ff4a1c" letter-spacing=".8">UNIT 03 / SECTOR K  →</text>
+       ${icons('#111111', '#ffffff', 0)}`,
+     mat: t => physical({ map: t, roughness: .52 }) },
+   steelBezel: true,
+   lcd: { bg: ['#ecefe7', '#c9cdc3'], ink: [20, 20, 20] },
+   button: () => standard({ color: '#e4e7eb', metalness: .9, roughness: .42, roughnessMap: noiseMap(1, 150, 255), envMapIntensity: 1.6 }),
+   collar: () => physical({ color: '#ff4a1c', roughness: .45, clearcoat: .3 }),
+   chain: () => standard({ color: '#c9cdd2', metalness: 1, roughness: .3 }) },
+
+ { key: 'grunge', name: 'Grungy', species: ['groove', 'adult'], env: 'room', charm: 'keyDie',
+   desc: 'Loved too hard: scratched, chipped olive plastic with grime packed into the edges and the seam. Duct tape with MINE in marker, a peeling K sticker and an RK sticker, a cracked screen, worn rubber buttons, a tarnished chain, and a rusty key and a red die hanging off it.',
+   shell: () => physical({ color: '#ffffff', roughness: .62, roughnessMap: noiseMap(3, 120, 255), clearcoat: .2, clearcoatRoughness: .5, normalMap: orangePeel, normalScale: new THREE.Vector2(.3, .3) }),
+   shellMap: () => canvasTex(720, 900, (g, w, h) => {
+     g.fillStyle = '#6f6a3a'; g.fillRect(0, 0, w, h);
+     for (let i = 0; i < 9000; i++) { g.fillStyle = `rgba(${rnd() < .5 ? '0,0,0' : '255,255,230'},${rnd() * .07})`; g.fillRect(rnd() * w, rnd() * h, 2, 2); }
+     g.lineCap = 'round'; for (let i = 0; i < 320; i++) { const x = rnd() * w, y = rnd() * h, a = rnd() * Math.PI, l = 6 + rnd() ** 2 * 80; g.strokeStyle = `rgba(230,225,190,${.12 + rnd() * .35})`; g.lineWidth = .6 + rnd() * 1.4; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke(); }
+     for (let i = 0; i < 46; i++) { const x = rnd() * w, y = rnd() * h, r = 3 + rnd() * 10; g.fillStyle = 'rgba(214,208,170,.9)'; g.beginPath(); for (let k = 0; k < 9; k++) { const a = k / 9 * Math.PI * 2, rr = r * (.5 + rnd() * .6); g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } g.fill(); }
+     const rg = g.createRadialGradient(w * .48, h * .52, w * .25, w * .5, h * .55, w * .62); rg.addColorStop(0, 'rgba(0,0,0,0)'); rg.addColorStop(1, 'rgba(25,18,5,.78)'); g.fillStyle = rg; g.fillRect(0, 0, w, h);
+     g.globalAlpha = .5; g.fillStyle = '#2a2208'; for (let i = 0; i < 18; i++) { g.filter = 'blur(6px)'; g.beginPath(); g.ellipse(rnd() * w, rnd() * h, 10 + rnd() * 40, 6 + rnd() * 18, rnd() * 3, 0, 7); g.fill(); } g.filter = 'none'; g.globalAlpha = 1; }),
+   seamColor: '#1a1505',
+   plate: { bg: (g, w, h) => { g.fillStyle = '#d9cfb2'; g.fillRect(0, 0, w, h); for (let i = 0; i < 200; i++) { g.strokeStyle = `rgba(80,60,30,${rnd() * .3})`; g.lineWidth = .5 + rnd(); const x = rnd() * w, y = rnd() * h; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - .5) * 60, y + (rnd() - .5) * 20); g.stroke(); } const rg = g.createRadialGradient(w / 2, h / 2, w * .2, w / 2, h / 2, w * .7); rg.addColorStop(0, 'rgba(0,0,0,0)'); rg.addColorStop(1, 'rgba(60,40,10,.6)'); g.fillStyle = rg; g.fillRect(0, 0, w, h); for (let i = 0; i < 5; i++) { g.fillStyle = 'rgba(60,40,15,.25)'; g.filter = 'blur(4px)'; g.beginPath(); g.ellipse(rnd() * w, rnd() * h, 20 + rnd() * 30, 10, rnd() * 3, 0, 7); g.fill(); } g.filter = 'none'; },
+     art: id => `${arcLogo(id, 'NIBBLO', '#6b2a1a', { size: 11, spacing: 2.2 })}${icons('#4a3a20', '#efe6cc', .5)}
+       <g transform="translate(58 150) rotate(-14)"><rect x="-14" y="-9" width="28" height="18" rx="3" fill="#ffd400" stroke="#000" stroke-width=".8"/><text x="0" y="3.5" text-anchor="middle" font-family="${FONT}" font-weight="bold" font-size="9" fill="#000">K</text><path d="M8 9 l6 -6 v6 z" fill="#c9b100"/></g>
+       <g transform="translate(182 192) rotate(18)"><circle r="10" fill="#111" stroke="#fff" stroke-width="1.4"/><text y="3.4" text-anchor="middle" font-family="Georgia,DejaVu Serif,serif" font-style="italic" font-weight="bold" font-size="9" fill="#ff3b5c">RK</text><path d="M4 8 a10 10 0 0 0 6 -6 l-3 5z" fill="#ccc"/></g>`,
+     mat: t => physical({ map: t, roughness: .62, clearcoat: .15 }) },
+   lcd: { bg: ['#b9c49a', '#93a074'], ink: [24, 28, 18], crack: true },
+   tape: true,
+   button: () => physical({ color: '#8f8b80', roughness: .8, normalMap: orangePeel, normalScale: new THREE.Vector2(.8, .8) }),
+   collar: () => physical({ color: '#3a361d', roughness: .85 }),
+   chain: () => standard({ color: '#8a7d64', metalness: 1, roughness: .55 }) },
+
+ { key: 'session', name: 'Session 0317', species: ['static', 'adult'], env: 'studio', charm: 'floppy',
+   desc: "The story's own. Smoked see-through black shell with the board inside glowing red and red light bleeding out of the seams, fingerprint smudges on the glass, a scanline faceplate with the frozen clock, a red screen, dark red glass buttons, and a 3½\" floppy charm labelled A: take_07.",
+   shell: () => physical({ color: '#6a6a76', transmission: .9, thickness: 10, roughness: .08, ior: 1.45, clearcoat: 1, clearcoatRoughness: .02, attenuationColor: new THREE.Color('#3a3540'), attenuationDistance: 45 }),
+   fingerprints: true,
+   interior: async (scene) => {
+     const red = canvasTex(720, 900, (g, w, h) => { g.fillStyle = '#060406'; g.fillRect(0, 0, w, h); g.lineCap = 'round'; g.lineJoin = 'round';
+       for (let i = 0; i < 40; i++) { let x = 40 + rnd() * (w - 80), y = 60 + rnd() * (h - 120); const pts = [[x, y]]; for (let k = 0; k < 6; k++) { if (rnd() < .5) x += (rnd() - .5) * 160; else y += (rnd() - .5) * 160; pts.push([x, y]); }
+         [[10, 'rgba(255,0,0,.18)'], [3, '#ff3030']].forEach(([lw, c]) => { g.strokeStyle = c; g.lineWidth = lw; g.filter = lw > 5 ? 'blur(5px)' : 'none'; g.beginPath(); pts.forEach(([a, b], j) => j ? g.lineTo(a, b) : g.moveTo(a, b)); g.stroke(); }); g.filter = 'none'; g.fillStyle = '#ff7070'; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); }
+       g.fillStyle = '#120a0c'; g.fillRect(w * .4, h * .78, w * .2, h * .08); });
+     const board = new THREE.Mesh(new THREE.ShapeGeometry(svgPathShape(SHELL, .93), 64), standard({ color: '#140608', emissive: '#ffffff', emissiveMap: red, emissiveIntensity: 3.2, roughness: .6 }));
+     capUV(board.geometry, 0, 0, 240, 300); board.position.z = 6; scene.add(board);
+     const l = new THREE.PointLight('#ff2020', 3000, 280); l.position.set(0, -40, 12); scene.add(l);
+   },
+   plate: { bg: (g, w, h) => { g.fillStyle = '#0b0b0d'; g.fillRect(0, 0, w, h); g.fillStyle = 'rgba(255,255,255,.045)'; for (let y = 0; y < h; y += 6) g.fillRect(0, y, w, 2); for (let i = 0; i < 9; i++) { g.fillStyle = `rgba(255,${30 + rnd() * 40},40,${.15 + rnd() * .3})`; g.fillRect(rnd() * w, rnd() * h, 20 + rnd() * 120, 3 + rnd() * 8); } },
+     art: id => `${arcLogo(id, 'SESSION 0317', '#ff3030', { size: 9.5, spacing: 2.4, font: 'Courier New,DejaVu Sans Mono,monospace' })}
+       <text x="120" y="236" text-anchor="middle" font-family="Courier New,DejaVu Sans Mono,monospace" font-size="4.6" fill="#ff5a5a" letter-spacing=".8">23:47 · 17.03.2004</text>${icons('#ff4a4a', '#ffffff', .05)}`,
+     mat: t => physical({ map: t, roughness: .2, clearcoat: 1, emissive: '#ffffff', emissiveMap: t, emissiveIntensity: .6 }) },
+   lcd: { bg: ['#1a0607', '#0d0304'], ink: [255, 60, 50], glow: true }, lcdEmissive: 1.2,
+   button: () => physical({ color: '#8a0e14', transmission: .6, thickness: 5, roughness: .04, clearcoat: 1, emissive: '#4a0004' }),
+   buttonGlow: '#ff2020',
+   seamGlow: '#ff2a2a',
+   collar: () => physical({ color: '#111114', roughness: .2, metalness: .6 }),
+   chain: () => standard({ color: '#2a2a2e', metalness: 1, roughness: .25 }) },
+
+ { key: 'chrome', name: 'Y2K Chrome', species: ['bliss', 'adult'], env: 'bliss', charm: 'butterfly',
+   desc: 'Liquid mirror chrome reflecting the Bliss sky and hill, with sparkles where the light catches. A holographic faceplate that shifts colour, a bubble logo and stars, pink jelly buttons, and an iridescent butterfly charm.',
+   shell: () => physical({ color: '#ffffff', metalness: 1, roughness: .1, clearcoat: 1, clearcoatRoughness: 0 }),
+   sparkles: [[-70, 80], [86, 60], [-90, -30], [60, -110], [-30, 112]],
+   plate: { bg: (g, w, h) => { const gr = g.createLinearGradient(0, 0, w, h); ['#ffd6f5', '#c6e8ff', '#d8ffe8', '#fff3c4', '#ffd6f5'].forEach((c, i, a) => gr.addColorStop(i / (a.length - 1), c)); g.fillStyle = gr; g.fillRect(0, 0, w, h); for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(255,255,255,${rnd() * .7})`; g.fillRect(rnd() * w, rnd() * h, 2, 2); } },
+     art: id => `${arcLogo(id, 'nibblo', '#ff4fb4', { size: 15, spacing: 1, font: 'Arial Rounded MT Bold,DejaVu Sans,sans-serif', extra: 'stroke="#ffffff" stroke-width="2.4" paint-order="stroke"' })}${[[56, 132, 5], [184, 128, 6], [62, 206, 4], [180, 204, 5], [150, 92, 3]].map(([x, y, r]) => `<path transform="translate(${x} ${y})" d="M0 ${-r} Q.8 -.8 ${r} 0 Q.8 .8 0 ${r} Q-.8 .8 ${-r} 0 Q-.8 -.8 0 ${-r}Z" fill="#fff"/>`).join('')}${icons('#c43b8f', '#ffffff', .6)}`,
+     mat: t => physical({ map: t, roughness: .16, metalness: .25, clearcoat: 1, iridescence: 1, iridescenceIOR: 1.6, iridescenceThicknessRange: [200, 900] }) },
+   lcd: { bg: ['#e8f0ff', '#c5d0ee'], ink: [40, 30, 80] },
+   button: () => physical({ color: '#ff6ec7', transmission: .7, thickness: 6, roughness: .02, clearcoat: 1, ior: 1.4, attenuationColor: new THREE.Color('#ff2fa6'), attenuationDistance: 6 }),
+   collar: () => standard({ color: '#ffffff', metalness: 1, roughness: .04 }),
+   chain: () => standard({ color: '#ffffff', metalness: 1, roughness: .04 }) },
+];
+
+// ── the classic models (Glossy, Clear, Hybrid) in the 8 colours ──────────
+const STICKER_RECT = [56, 92, 128, 146];
+function classicTheme(design, color) {
+  const [c1, c2] = PetArt.COLORS[color], clear = design !== 'gloss';
+  const NAMES = { gloss: 'Glossy', clear: 'Clear', hybrid: 'Hybrid' };
+  return {
+    key: `${design}-${color}`, name: `${NAMES[design]} ${color[0].toUpperCase() + color.slice(1)}`, classic: { design, color }, species: ['fluff', 'adult'], env: 'studio',
+    shell: () => clear
+      ? physical({ color: new THREE.Color(c1).lerp(new THREE.Color(c2), .3), transmission: .93, thickness: 12, roughness: .08, ior: 1.46, clearcoat: 1, clearcoatRoughness: .03, attenuationColor: new THREE.Color(c1), attenuationDistance: 46, normalMap: orangePeel, normalScale: new THREE.Vector2(.05, .05) })
+      : plastic({ color: c1, roughness: .34 }),
+    interior: clear ? (scene) => {
+      const id = 'pcb' + design + color;
+      return svgImg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 300" width="240" height="300"><defs>${defsCommon(id, c1, c2)}</defs>${pcb(id)}</svg>`).then(img => {
+        const cv = document.createElement('canvas'); cv.width = 960; cv.height = 1200; cv.getContext('2d').drawImage(img, 0, 0, 960, 1200);
+        const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+        const board = new THREE.Mesh(new THREE.ShapeGeometry(svgPathShape(SHELL, .93), 64), standard({ map: tex, roughness: .55, metalness: .1 }));
+        capUV(board.geometry, 0, 0, 240, 300); board.position.z = 5; scene.add(board);
+        const metal = standard({ color: '#d5d9df', metalness: 1, roughness: .25 });
+        const cell = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 3.2, 48), metal); cell.rotation.x = Math.PI / 2; cell.position.set(...P(198, 214), 7); scene.add(cell);
+        const buzz = new THREE.Mesh(new THREE.CylinderGeometry(13, 13, 2.4, 48), standard({ color: '#c9a54a', metalness: .8, roughness: .35 })); buzz.rotation.x = Math.PI / 2; buzz.position.set(...P(42, 214), 6.6); scene.add(buzz);
+        [[52, 110], [188, 110], [70, 272], [170, 272]].forEach(([x, y]) => { const sc = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.6, 10, 24), metal); sc.rotation.x = Math.PI / 2; sc.position.set(...P(x, y), 9); scene.add(sc); });
+      });
+    } : null,
+    plate: design === 'clear'
+      ? { sticker: true, bg: (g, w, h) => { g.fillStyle = '#f6f3ea'; g.fillRect(0, 0, w, h); },
+          art: id => `<text x="120" y="104" text-anchor="middle" font-family="${FONT}" font-weight="bold" font-size="9" letter-spacing="2" fill="${mix(c1, '#000000', .2)}">NIBBLO</text>${icons(mix(c1, '#000000', .45), mix(c2, '#ffffff', .5), .9)}`,
+          mat: t => physical({ map: t, roughness: .5, clearcoat: .4 }) }
+      : { bg: (g, w, h) => { g.fillStyle = design === 'gloss' ? '#f6f0e0' : mix(c2, '#ffffff', .82); g.fillRect(0, 0, w, h); },
+          art: id => `${facePrint(id, design === 'gloss' ? '#f6f0e0' : mix(c2, '#ffffff', .82), c1).replace('<g opacity=".16">', '<g opacity=".24">')}${arcLogo(id, 'NIBBLO', mix(c1, '#000000', design === 'gloss' ? .1 : .25), { size: 11, spacing: 2.4 })}${icons(design === 'gloss' ? '#5c5446' : mix(c1, '#000000', .45), '#ffffff', .8)}`,
+          mat: t => physical({ map: t, roughness: .36, clearcoat: .6, clearcoatRoughness: .12 }) },
+    button: () => design === 'clear' ? physical({ color: '#f1f1f4', roughness: .5, clearcoat: .3 }) : physical({ color: new THREE.Color(c2).lerp(new THREE.Color('#ffffff'), .2), roughness: .14, clearcoat: 1, clearcoatRoughness: .03 }),
+    collar: () => physical({ color: new THREE.Color(c1).multiplyScalar(.6), roughness: .35, clearcoat: .7 }),
+    chain: () => standard({ color: '#dfe3e8', metalness: 1, roughness: .18 }),
+  };
+}
+for (const design of ['gloss', 'clear', 'hybrid']) for (const color of Object.keys(PetArt.COLORS)) THEMES.push(classicTheme(design, color));
+
+// ── parts ─────────────────────────────────────────────────────────────────
+async function plateTexture(th, id, rect = FACE_RECT) {
+  const [x0, y0, w, h] = rect, PX = 7;
+  const cv = document.createElement('canvas'); cv.width = w * PX; cv.height = h * PX; const g = cv.getContext('2d');
+  if (th.plate.bg) await th.plate.bg(g, cv.width, cv.height);
+  const art = await svgImg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="${w}" height="${h}"><defs>${defsCommon(id, '#888888', '#cccccc')}</defs>${th.plate.art(id)}</svg>`);
+  g.drawImage(art, 0, 0, cv.width, cv.height);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+function roundedBox(w, h, d, r) { const s = new THREE.Shape(); s.moveTo(-w / 2 + r, -h / 2); s.lineTo(w / 2 - r, -h / 2); s.quadraticCurveTo(w / 2, -h / 2, w / 2, -h / 2 + r); s.lineTo(w / 2, h / 2 - r); s.quadraticCurveTo(w / 2, h / 2, w / 2 - r, h / 2); s.lineTo(-w / 2 + r, h / 2); s.quadraticCurveTo(-w / 2, h / 2, -w / 2, h / 2 - r); s.lineTo(-w / 2, -h / 2 + r); s.quadraticCurveTo(-w / 2, -h / 2, -w / 2 + r, -h / 2);
+  return new THREE.ExtrudeGeometry(s, { depth: d - 2.8, bevelEnabled: true, bevelThickness: 1.4, bevelSize: 1.3, bevelSegments: 8, curveSegments: 18 }); }
+// a turned dome: a skirt that rises into a soft cap (lathe profile)
+const domeGeo = (() => { const pts = [[0, 5.2], [3, 5.05], [5.6, 4.4], [7.6, 3.2], [8.7, 1.8], [9.1, .7], [9.25, 0]].reverse().map(([r, y]) => new THREE.Vector2(r, y)); const g = new THREE.LatheGeometry(pts, 64); g.rotateX(Math.PI / 2); return g; })();
+const collarGeo = (() => { const pts = [[13.6, 0], [13.6, .8], [13.2, 1.9], [12, 2.5], [10.4, 2.3], [9.6, 1.4], [9.6, 0]].reverse().map(([r, y]) => new THREE.Vector2(r, y)); const g = new THREE.LatheGeometry(pts, 64); g.rotateX(Math.PI / 2); return g; })();
+function textDecal(text, w, h, color = '#ffffff', font = 'italic bold 40px Trebuchet MS, DejaVu Sans, sans-serif') { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), standard({ transparent: true, depthWrite: false, roughness: .4, map: canvasTex(200, 100, (g) => { g.fillStyle = color; g.font = font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 3; g.fillText(text, 100, 52); }) })); return m; }
+function vistaOrb() { const g = new THREE.Group();
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(10.5, 64, 32, 0, Math.PI * 2, 0, Math.PI / 2), physical({ color: '#05080c', roughness: .02, clearcoat: 1, metalness: .2 })); shell.rotation.x = Math.PI / 2; shell.scale.set(1, .72, 1); g.add(shell);
+  const swirl = canvasTex(256, 256, (c, w, h) => { c.fillStyle = '#000'; c.fillRect(0, 0, w, h); c.translate(w / 2, h / 2); [['#19e3c0', 0], ['#3a8dff', 1.6], ['#7dff5a', 3.2], ['#2fb5ff', 4.7]].forEach(([col, a]) => { c.save(); c.rotate(a); const gr = c.createRadialGradient(34, 0, 0, 34, 0, 60); gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = gr; c.beginPath(); c.ellipse(34, 0, 58, 34, .6, 0, 7); c.fill(); c.restore(); }); const core = c.createRadialGradient(0, 0, 0, 0, 0, 30); core.addColorStop(0, 'rgba(255,255,255,.9)'); core.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = core; c.fillRect(-128, -128, 256, 256); });
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(8.4, 64), standard({ map: swirl, emissive: '#ffffff', emissiveMap: swirl, emissiveIntensity: 1.6, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })); disc.position.z = 5.2; g.add(disc);
+  const glass = new THREE.Mesh(new THREE.SphereGeometry(10.8, 64, 32, 0, Math.PI * 2, 0, Math.PI / 2), physical({ color: '#ffffff', transmission: 1, roughness: 0, thickness: 2, clearcoat: 1, transparent: true })); glass.rotation.x = Math.PI / 2; glass.scale.set(1, .78, 1); g.add(glass);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(10.9, .55, 12, 64), standard({ color: '#6fe8ff', emissive: '#3fd8ff', emissiveIntensity: 1.6 })); ring.position.z = .4; g.add(ring);
+  const hl = new THREE.Mesh(new THREE.CircleGeometry(5, 32), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: .55, depthWrite: false, map: canvasTex(64, 64, (c) => { const gr = c.createLinearGradient(0, 0, 0, 64); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); c.fillStyle = gr; c.fillRect(0, 0, 64, 64); }) })); hl.scale.set(1.3, .6, 1); hl.position.set(0, 4.6, 7.9); g.add(hl);
+  return g; }
+function buttonMesh(th, i) {
+  const shape = th.buttonShape?.[i] || 'dome'; const mat = th.button(i);
+  if (shape === 'orb') return vistaOrb();
+  if (shape === 'square') return new THREE.Mesh(roundedBox(15, 15, 6, 3.8), mat);
+  if (shape === 'pill') { const g = new THREE.Group(); g.add(new THREE.Mesh(roundedBox(22, 12.5, 6, 6), mat)); if (th.pillText) { const d = textDecal(th.pillText, 16, 8); d.position.z = 6.4; g.add(d); } return g; }
+  if (shape === 'x') { const g = new THREE.Group(); g.add(new THREE.Mesh(roundedBox(15, 15, 6, 3.8), mat)); const xm = standard({ color: '#ffffff', roughness: .35 }); [1, -1].forEach(s => { const b = new THREE.Mesh(roundedBox(11, 2.6, 1.6, .9), xm); b.rotation.z = s * Math.PI / 4; b.position.z = 5.6; g.add(b); }); return g; }
+  return new THREE.Mesh(domeGeo, mat);
+}
+function outlineTube(shapeCmds, scale, z, radius) { const pts = svgPathShape(shapeCmds, scale).getPoints(200).map(p => new THREE.Vector3(p.x, p.y, z)); return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 400, radius, 8, true); }
+const enableShadows = o => o.traverse(m => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; } });
+
+async function build(th) {
+  seed = 11 + th.key.length * 97;
+  const id = th.key + Math.round(Math.random() * 1e6);
+  const scene = new THREE.Scene(); scene.environment = th.env === 'bliss' ? blissEnv : th.env === 'room' ? roomEnv : studioEnv;
+  const key = new THREE.DirectionalLight(0xffffff, 2.4); key.position.set(-160, 230, 260); key.castShadow = true;
+  key.shadow.mapSize.set(4096, 4096); Object.assign(key.shadow.camera, { left: -170, right: 170, top: 210, bottom: -170, near: 50, far: 900 }); key.shadow.bias = -.0004; key.shadow.normalBias = .4; key.shadow.radius = 4; scene.add(key);
+  const rim = new THREE.DirectionalLight(0xcfe0ff, 1.1); rim.position.set(180, -30, 80); scene.add(rim);
+  const group = new THREE.Group(); scene.add(group);
+  if (th.interior) await th.interior(group);
+
+  // shell
+  const shellGeo = bulge(new THREE.ExtrudeGeometry(svgPathShape(SHELL), { depth: DEPTH, bevelEnabled: true, bevelThickness: 12, bevelSize: 9, bevelSegments: 16, curveSegments: 128 }));
+  shellGeo.translate(0, 0, -DEPTH / 2); capUV(shellGeo, 0, 0, 240, 300);
+  const shellMat = th.shell(); if (th.shellMap) shellMat.map = th.shellMap();
+  if (th.fingerprints) shellMat.roughnessMap = canvasTex(720, 900, (g, w, h) => { g.fillStyle = '#141414'; g.fillRect(0, 0, w, h); [[.3, .3], [.7, .55], [.55, .82], [.22, .7]].forEach(([fx, fy]) => { g.save(); g.translate(fx * w, fy * h); g.rotate(rnd() * 3); for (let r = 4; r < 46; r += 3.2) { g.strokeStyle = `rgba(170,170,170,${.5 - r / 120})`; g.lineWidth = 1.4; g.beginPath(); g.ellipse(0, 0, r * .8, r, 0, rnd() * .6, Math.PI * 2 - rnd() * .6); g.stroke(); } g.restore(); }); }, false);
+  const shell = new THREE.Mesh(shellGeo, shellMat); if (!new URLSearchParams(location.search).has('noshell')) group.add(shell);
+  // the seam where front and back halves meet: a real groove (dark tube), glowing for Session
+  const seam = new THREE.Mesh(outlineTube(SHELL, 1, 0, 1.15), th.seamGlow ? standard({ color: th.seamGlow, emissive: th.seamGlow, emissiveIntensity: 2.4 }) : standard({ color: th.seamColor || '#0b0b0d', roughness: .8 }));
+  seam.scale.set(1 + 8.6 / 104, 1 + 8.6 / 124, 1); group.add(seam);
+  // parallel molded ribs (DORFic)
+  if (th.ribs) for (let k = 0; k < 6; k++) { const x = -82 - k * 3.4; const half = Math.sqrt(Math.max(0, 1 - (x / 104) ** 2)) * 124 * .62; const pts = []; for (let i = 0; i <= 50; i++) { const y = 6 - half * .55 + 2 * half * .55 * i / 50; pts.push(new THREE.Vector3(x, y, surf(x, y) + .15)); } group.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 100, .75, 8, false), shellMat)); } // vertical molded ribs on the left flank
+
+  // a molded lip around the faceplate (part of the shell), then the plate sitting in it
+  const sticker = !!th.plate.sticker;
+  if (!sticker) {
+    const lipShape = svgPathShape(FACE, 1.06, ...FACE_C); lipShape.holes.push(svgPathShape(FACE, 1, ...FACE_C));
+    const lip = new THREE.ExtrudeGeometry(lipShape, { depth: 1, bevelEnabled: true, bevelThickness: 1.2, bevelSize: 1.4, bevelSegments: 6, curveSegments: 128 });
+    capUV(lip, 0, 0, 240, 300); lip.translate(0, 0, TOP - 1); group.add(new THREE.Mesh(lip, shellMat));
+  }
+  const plateRect = sticker ? STICKER_RECT : FACE_RECT;
+  const shape = sticker ? roundRect(...STICKER_RECT, 16) : svgPathShape(FACE); shape.holes.push(roundRect(73, 127, 94, 84, 12));
+  const plateGeo = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: true, bevelThickness: .6, bevelSize: .6, bevelSegments: 4, curveSegments: 128 });
+  capUV(plateGeo, ...plateRect); plateGeo.translate(0, 0, TOP - 1.4);
+  const plateTex = await plateTexture(th, id, plateRect);
+  group.add(new THREE.Mesh(plateGeo, [th.plate.mat(plateTex), standard({ color: '#2a2a2a', roughness: .6 })]));
+  if (!sticker) { const pocket = new THREE.Mesh(new THREE.ShapeGeometry(svgPathShape(FACE, 1.02, ...FACE_C), 96), standard({ color: '#050505', roughness: .9 })); pocket.position.z = TOP - 1.8; group.add(pocket); }
+  if (th.plate.sheen) { // Aero gloss: a glassy highlight over the top half
+    const sh = new THREE.Mesh(new THREE.ShapeGeometry(svgPathShape(FACE, .985, ...FACE_C), 96), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, map: canvasTex(64, 256, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,255,255,.42)'); gr.addColorStop(.46, 'rgba(255,255,255,.12)'); gr.addColorStop(.47, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); }) }));
+    capUV(sh.geometry, ...FACE_RECT); sh.position.z = TOP + .4; group.add(sh); }
+  if (th.plate.rimGlow) group.add(new THREE.Mesh(outlineTube(FACE, 1, TOP + .25, .45), standard({ color: th.plate.rimGlow, emissive: th.plate.rimGlow, emissiveIntensity: 1.4 })));
+
+  // screen: chamfered bezel, LCD, lens with an edge
+  const bezelShape = roundRect(70, 124, 100, 90, 14); bezelShape.holes.push(roundRect(76, 130, 88, 78, 8));
+  const bezel = new THREE.ExtrudeGeometry(bezelShape, { depth: 1.2, bevelEnabled: true, bevelThickness: 1, bevelSize: 1, bevelSegments: 5, curveSegments: 48 }); bezel.translate(0, 0, TOP - 1.2);
+  group.add(new THREE.Mesh(bezel, th.steelBezel ? standard({ color: '#e6e9ed', metalness: 1, roughness: .12 }) : physical({ color: '#14181b', roughness: .25, clearcoat: .8 })));
+  const well = new THREE.ExtrudeGeometry(roundRect(73, 127, 94, 84, 12), { depth: 6, bevelEnabled: false, curveSegments: 48 }); well.translate(0, 0, TOP - 7);
+  group.add(new THREE.Mesh(well, standard({ color: '#0e1113', roughness: .7 })));
+  const lcdTex = await lcdTexture(th.lcd || {}, ...th.species);
+  const lcd = new THREE.Mesh(new THREE.PlaneGeometry(88, 78), th.lcdEmissive ? standard({ map: lcdTex, emissive: '#ffffff', emissiveMap: lcdTex, emissiveIntensity: th.lcdEmissive, roughness: .9 }) : standard({ map: lcdTex, roughness: .9, envMapIntensity: .3 }));
+  lcd.position.set(...P(120, 169), TOP - 0.9); group.add(lcd); const lcdMesh = lcd;
+  const lensGeo = new THREE.ExtrudeGeometry(roundRect(75, 129, 90, 80, 9), { depth: .6, bevelEnabled: true, bevelThickness: .4, bevelSize: .4, bevelSegments: 3, curveSegments: 32 }); lensGeo.translate(0, 0, TOP - .2);
+  group.add(new THREE.Mesh(lensGeo, physical({ color: '#ffffff', transmission: 1, roughness: .01, thickness: 1.2, ior: 1.5, clearcoat: 1, transparent: true })));
+  if (th.tape) { const tape = new THREE.Mesh(new THREE.PlaneGeometry(74, 20), standard({ map: canvasTex(370, 100, (g, w, h) => { g.fillStyle = '#b9bcc2'; g.fillRect(0, 0, w, h); for (let i = 0; i < 300; i++) { g.strokeStyle = `rgba(${rnd() < .5 ? '255,255,255' : '60,60,60'},${rnd() * .25})`; g.beginPath(); const y = rnd() * h; g.moveTo(0, y); g.lineTo(w, y + (rnd() - .5) * 4); g.stroke(); } g.fillStyle = 'rgba(0,0,0,.25)'; for (let x = 0; x < w; x += 4) { g.fillRect(x, 0, 2, rnd() * 5); g.fillRect(x, h - rnd() * 5, 2, 5); } g.save(); g.translate(w / 2, h / 2 + 4); g.rotate(-.05); g.font = 'bold 64px Comic Sans MS, DejaVu Sans, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = 'rgba(15,15,20,.9)'; g.fillText('MINE', 0, 0); g.restore(); }), metalness: .6, roughness: .45, transparent: true }));
+    tape.position.set(...P(172, 96), TOP + 1.9); tape.rotation.z = -.62; group.add(tape); }
+
+  // buttons
+  const collarMat = th.collar(), POS = [[88, 256], [120, 262], [152, 256]];
+  POS.forEach(([x, y], i) => {
+    const [px, py] = P(x, y), z = surf(px, py);
+    const collar = new THREE.Mesh(collarGeo, collarMat); collar.position.set(px, py, z - 1.4); group.add(collar);
+    const pit = new THREE.Mesh(new THREE.CircleGeometry(9.8, 48), standard({ color: '#060606' })); pit.position.set(px, py, z - 1.3); group.add(pit);
+    const b = buttonMesh(th, i); b.position.set(px, py, z - 1.2); group.add(b);
+    if (th.buttonGlow) { const s = glowSprite(th.buttonGlow, 34, .55); s.position.set(px, py, z + 6); group.add(s); }
+  });
+  if (th.sparkles) th.sparkles.forEach(([x, y], i) => { const s = sparkleSprite(i % 2 ? 22 : 30); s.position.set(x, y, surf(x, y) + 4); group.add(s); });
+
+  // loop, ball chain with links, clasp, charm
+  const tab = new THREE.Mesh(new THREE.TorusGeometry(8.4, 4, 24, 48), shellMat); tab.position.set(...P(120, 46), 0); group.add(tab);
+  const chainGroup = new THREE.Group(); group.add(chainGroup);
+  const ballMat = th.chain(), linkMat = ballMat;
+  const loopPts = []; const N = 34; for (let i = 0; i <= N; i++) { const a = Math.PI * (0.1 + 1.8 * i / N) + Math.PI / 2; loopPts.push(new THREE.Vector3(Math.cos(a) * 22, P(0, 20)[1] + Math.sin(a) * 20, Math.sin(i * .7) * 1.5)); }
+  loopPts.forEach((p, i) => { const b = new THREE.Mesh(new THREE.SphereGeometry(2.25, 20, 14), ballMat); b.position.copy(p); chainGroup.add(b); if (i) { const q = loopPts[i - 1]; const mid = p.clone().add(q).multiplyScalar(.5); const len = p.distanceTo(q); const l = new THREE.Mesh(new THREE.CylinderGeometry(.55, .55, len, 8), linkMat); l.position.copy(mid); l.lookAt(p); l.rotateX(Math.PI / 2); chainGroup.add(l); } });
+  const clasp = new THREE.Group(); [0, 1].forEach(k => { const c = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 5, 24), ballMat); c.position.y = k ? 2.6 : -2.6; clasp.add(c); }); const ringC = new THREE.Mesh(new THREE.TorusGeometry(3.1, .5, 8, 24), standard({ color: '#555', metalness: 1, roughness: .4 })); ringC.rotation.x = Math.PI / 2; clasp.add(ringC); clasp.position.set(...P(120, 26), 0); chainGroup.add(clasp);
+  if (th.charm) { // hangs off the right side of the chain loop, dangling in front of the top of the shell
+    const ch = CHARMS[th.charm](); const ringY = P(0, 20)[1] - 6; const ring = new THREE.Mesh(new THREE.TorusGeometry(4.2, .8, 10, 32), ballMat); ring.position.set(21, ringY, 6); ring.rotation.y = 1.2; chainGroup.add(ring);
+    ch.scale.setScalar(1.35); ch.position.set(29, ringY - 5 - (ch.userData.hang || 10) * 1.35, 36); ch.rotation.z += -.12; chainGroup.add(ch); }
+
+  enableShadows(group);
+  // glowing parts shouldn't cast shadows
+  group.traverse(m => { if (m.isMesh && m.material?.emissiveIntensity > 1.5) m.castShadow = false; if (m.isMesh && m.material?.transmission > .5) m.castShadow = false; });
+
+  const cam = new THREE.PerspectiveCamera(17.5, W / H, 10, 3000); cam.position.set(0, 14, 1010); cam.lookAt(0, 14, 0);
+  const snap = () => { renderer.render(scene, cam); const out = document.createElement('canvas'); out.width = OUT_W; out.height = OUT_H; const og = out.getContext('2d'); og.imageSmoothingQuality = 'high'; og.drawImage(renderer.domElement, 0, 0, OUT_W, OUT_H); return out.toDataURL('image/png'); };
+  let result;
+  if (EXPORT) {
+    // layers for the site: the body (no chain, no LCD: the site draws the live screen) and the chain + charm on its own so it can swing
+    const proj = (x, y, z) => { const v = new THREE.Vector3(x, y, z).project(cam); return [+((v.x * .5 + .5) * OUT_W).toFixed(1), +((-v.y * .5 + .5) * OUT_H).toFixed(1)]; };
+    const lz = TOP - .9, [lx, ly] = P(120, 169);
+    const meta = {
+      size: [OUT_W, OUT_H],
+      lcd: { tl: proj(lx - 44, ly + 39, lz), br: proj(lx + 44, ly - 39, lz) },
+      buttons: [[88, 256], [120, 262], [152, 256]].map(([x, y]) => { const [px, py] = P(x, y); const c = proj(px, py, surf(px, py) + 3), e = proj(px + 10.5, py, surf(px, py) + 3); return { c, r: +(e[0] - c[0]).toFixed(1) }; }),
+      icons: [...[0, 1, 2, 3].map(i => [120 + (i - 1.5) * 24, 117]), ...[0, 1, 2, 3].map(i => [120 + (i - 1.5) * 24, 222])].map(([x, y]) => { const [px, py] = P(x, y); return proj(px, py, TOP + .4); }),
+      iconSize: +(proj(8, 0, TOP)[0] - proj(0, 0, TOP)[0]).toFixed(1),
+      pivot: proj(...P(120, 46), 0),
+      lcdStyle: th.lcd || {}, lcdEmissive: th.lcdEmissive || 0,
+    };
+    chainGroup.visible = false; lcdMesh.visible = false;
+    const body = snap();
+    group.traverse(o => { if (o.isMesh || o.isSprite) o.userData.wasVisible = o.visible; });
+    group.children.forEach(c => { if (c !== chainGroup) c.visible = false; }); chainGroup.visible = true;
+    const chain = snap();
+    result = { body, chain, meta };
+  } else result = snap();
+  scene.traverse(o => { o.geometry?.dispose?.(); });
+  return result;
+}
+
+const EXPORT = new URLSearchParams(location.search).has('export');
+if (EXPORT) { window.__exports = {}; for (const th of THEMES) window.__exports[th.key] = { name: th.name, ...(await build(th)) }; document.body.dataset.done = '1'; throw new Error('export done'); }
+const wrap = document.getElementById('wrap');
+const only = new URLSearchParams(location.search).get('only');
+for (const th of THEMES) {
+  if (only && !only.split(',').includes(th.key)) continue;
+  const el = document.createElement('div'); el.className = 'card';
+  const img = document.createElement('img'); img.src = await build(th);
+  el.innerHTML = `<h3>${th.name}</h3>`; el.appendChild(img);
+  const p = document.createElement('p'); p.innerHTML = th.desc; el.appendChild(p);
+  wrap.appendChild(el);
+}
+document.body.dataset.done = '1';
+</script>
+</body></html>

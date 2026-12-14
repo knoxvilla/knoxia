@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>
+body{margin:0;font-family:Tahoma,Verdana,"DejaVu Sans",sans-serif}
+.wrap{display:grid;grid-template-columns:repeat(5,300px);gap:18px 22px;padding:22px 28px 26px;background:url(/work/wallpaper.jpg) center 60%/cover;width:1588px}
+.card{display:flex;flex-direction:column;align-items:center;gap:6px}
+.card img{width:300px;display:block}
+.card h3{margin:0;font:bold 14px Tahoma,"DejaVu Sans",sans-serif;color:#fff;text-shadow:0 1px 2px #000;background:rgba(0,0,40,.55);padding:3px 10px;border-radius:3px}
+.card p{margin:0;width:286px;font:11px/1.38 Tahoma,"DejaVu Sans",sans-serif;color:#fff;text-shadow:0 1px 2px #000;background:rgba(0,0,40,.55);padding:5px 7px;border-radius:3px;min-height:58px}
+.card .tag{font-size:10px;font-weight:bold;color:#ffd34d}
+</style>
+<script type="importmap">{"imports":{"three":"/rt/node_modules/three/build/three.module.js","three/addons/":"/rt/node_modules/three/examples/jsm/"}}</script>
+</head><body>
+<div class="wrap" id="wrap"></div>
+<script src="/work/os/pet-art.js"></script>
+<script src="/rt/devart.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const W = 600, H = 760;
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = .9;
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envTex = pmrem.fromScene(new RoomEnvironment(renderer), 0.03).texture;
+// a Bliss-like world (sky above, green hill below, a bright sun) for the chrome one to reflect
+const blissEnv = (() => { const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 512; const g = cv.getContext('2d');
+  const sky = g.createLinearGradient(0, 0, 0, 256); sky.addColorStop(0, '#1f5fd6'); sky.addColorStop(1, '#bfe3ff'); g.fillStyle = sky; g.fillRect(0, 0, 1024, 260);
+  g.fillStyle = '#fff'; for (let i = 0; i < 26; i++) { g.globalAlpha = .5; g.beginPath(); g.ellipse(Math.random() * 1024, 80 + Math.random() * 150, 30 + Math.random() * 70, 8 + Math.random() * 14, 0, 0, 7); g.fill(); } g.globalAlpha = 1;
+  const grass = g.createLinearGradient(0, 250, 0, 512); grass.addColorStop(0, '#7ccc3c'); grass.addColorStop(1, '#2c6d12'); g.fillStyle = grass; g.beginPath(); g.moveTo(0, 300); g.bezierCurveTo(300, 230, 700, 250, 1024, 290); g.lineTo(1024, 512); g.lineTo(0, 512); g.fill();
+  g.fillStyle = '#fffbe6'; g.beginPath(); g.arc(300, 70, 22, 0, 7); g.fill();
+  const t = new THREE.CanvasTexture(cv); t.mapping = THREE.EquirectangularReflectionMapping; t.colorSpace = THREE.SRGBColorSpace; return pmrem.fromEquirectangular(t).texture; })();
+
+// ── geometry (SVG units, centre 120,168) ──────────────────────────────────
+const CX = 120, CY = 168;
+const P = (x, y) => [x - CX, -(y - CY)];
+function svgPathShape(cmds) {
+  const s = new THREE.Shape(); let i = 0;
+  const t = cmds.replace(/([MCZ])/g, ' $1 ').trim().split(/[\s,]+/);
+  while (i < t.length) { const c = t[i++];
+    if (c === 'M') { s.moveTo(...P(+t[i], +t[i + 1])); i += 2; }
+    else if (c === 'C') { const a = P(+t[i], +t[i + 1]), b = P(+t[i + 2], +t[i + 3]), e = P(+t[i + 4], +t[i + 5]); s.bezierCurveTo(...a, ...b, ...e); i += 6; }
+    else if (c === 'Z') s.closePath(); }
+  return s;
+}
+function roundRect(x, y, w, h, r) {
+  const s = new THREE.Shape(); const [x0, y0] = P(x, y + h), [x1, y1] = P(x + w, y);
+  s.moveTo(x0 + r, y0); s.lineTo(x1 - r, y0); s.quadraticCurveTo(x1, y0, x1, y0 + r); s.lineTo(x1, y1 - r); s.quadraticCurveTo(x1, y1, x1 - r, y1);
+  s.lineTo(x0 + r, y1); s.quadraticCurveTo(x0, y1, x0, y1 - r); s.lineTo(x0, y0 + r); s.quadraticCurveTo(x0, y0, x0 + r, y0); return s;
+}
+const DEPTH = 26, BULGE = 16;
+const surf = (x, y) => { const d = (x / 104) ** 2 + ((y - 6) / 124) ** 2; return DEPTH / 2 + 12 + BULGE * Math.max(0, 1 - d); };
+function bulge(geo) { const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i); if (z > 0) { const d = (x / 104) ** 2 + ((y - 6) / 124) ** 2; p.setZ(i, z + BULGE * Math.max(0, 1 - d) * Math.min(1, z / (DEPTH / 2 + 12))); } }
+  geo.computeVertexNormals(); return geo; }
+function capUV(geo, x0, y0, w, h) { const uv = geo.attributes.uv, p = geo.attributes.position;
+  for (let i = 0; i < uv.count; i++) { const sx = p.getX(i) + CX, sy = CY - p.getY(i); uv.setXY(i, (sx - x0) / w, 1 - (sy - y0) / h); } }
+const TOP = surf(0, 0);
+
+// ── textures ──────────────────────────────────────────────────────────────
+function canvasTex(w, h, draw, srgb = true) {
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h; draw(cv.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(cv); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+async function svgImg(markup) { const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup); await img.decode(); return img; }
+const imgCache = {};
+async function loadImg(src) { if (!imgCache[src]) { const i = new Image(); i.src = src; await i.decode(); imgCache[src] = i; } return imgCache[src]; }
+const rnd = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+function noiseMap(rep = 3, lo = 150, hi = 210) { return canvasTex(256, 256, (g) => { const d = g.createImageData(256, 256); for (let i = 0; i < d.data.length; i += 4) { const v = lo + rnd() * (hi - lo); d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; } g.putImageData(d, 0, 0); }, false); }
+// path of the shell in canvas space (for clipping texture art to the egg)
+function shellPath2D(g, sx, sy) { const p = new Path2D(SHELL); g.save(); g.scale(sx, sy); return p; }
+
+// LCD (backing gradient + dots + soft dot shadow)
+async function lcdTexture({ bg = ['#c9d6ae', '#a7b78b'], ink = [28, 38, 26], glow = false, crack: crackIt = false }, species, stage) {
+  const g = PetArt.compose({ species, stage, size: { baby: .7, child: .86, adult: 1 }[stage] }), pal = PetArt.lcdPal(species);
+  const cols = 26, rows = 24, D = 22, cv = document.createElement('canvas'); cv.width = 88 * 8; cv.height = 78 * 8;
+  const x = cv.getContext('2d'); const grd = x.createLinearGradient(0, 0, 0, cv.height); grd.addColorStop(0, bg[0]); grd.addColorStop(1, bg[1]); x.fillStyle = grd; x.fillRect(0, 0, cv.width, cv.height);
+  const ox = (cv.width - cols * D) / 2, oy = (cv.height - rows * D) / 2, a = [.07, .24, .64, 1];
+  const pass = (dx, dy, alphaMul, blur) => { x.filter = blur ? 'blur(3px)' : 'none'; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const col = g[r]?.[c - 1]; const lv = col ? PetArt.lcdLevel(col, pal) : 0; x.fillStyle = `rgba(${ink.join(',')},${a[lv] * alphaMul})`; x.fillRect(ox + c * D + 2 + dx, oy + r * D + 2 + dy, D - 4, D - 4); } };
+  if (!glow) pass(4, 5, .25, true);
+  pass(0, 0, 1, false); x.filter = 'none';
+  if (crackIt) { x.strokeStyle = 'rgba(255,255,255,.9)'; x.lineWidth = 3; x.shadowColor = 'rgba(0,0,0,.5)'; x.shadowBlur = 3; const br = (px, py, a, l, d) => { if (d > 4 || l < 10) return; const x2 = px + Math.cos(a) * l, y2 = py + Math.sin(a) * l; x.beginPath(); x.moveTo(px, py); x.lineTo(x2, y2); x.stroke(); br(x2, y2, a + (rnd() - .5) * .8, l * .74, d + 1); if (rnd() < .6) br(x2, y2, a + (rnd() < .5 ? -1 : 1) * (.5 + rnd() * .6), l * .5, d + 1); }; br(cv.width * .97, cv.height * .03, 2.35, 150, 0); br(cv.width * .97, cv.height * .03, 1.95, 120, 0); x.shadowBlur = 0; }
+  if (glow) { x.globalCompositeOperation = 'lighter'; x.filter = 'blur(8px)'; x.globalAlpha = .6; x.drawImage(cv, 0, 0); x.filter = 'none'; x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// the arched logo, generic
+function arcLogo(id, text, fill, { size = 11, spacing = 2.4, font = FONT, weight = 'bold', y = 0, stroke = '' } = {}) {
+  return `<path id="${id}arc" d="M60 ${119 + y} C76 ${80 + y} 164 ${80 + y} 180 ${119 + y}" fill="none"/>
+  <text font-family="${font}" font-weight="${weight}" font-size="${size}" letter-spacing="${spacing}" fill="${fill}" ${stroke}><textPath href="#${id}arc" startOffset="50%" text-anchor="middle">${text}</textPath></text>`;
+}
+const icons = (top, bottom, ink, chip, chipOp = .75) => (iconRow(120, 117, ['food', 'light', 'play', 'med'], ink, chip) + iconRow(120, 222, ['bath', 'meter', 'scold', 'call'], ink, chip)).replace(/opacity="\.75"/g, `opacity="${chipOp}"`);
+
+// ── the themes ────────────────────────────────────────────────────────────
+const physical = o => new THREE.MeshPhysicalMaterial(o);
+const standard = o => new THREE.MeshStandardMaterial(o);
+const FACE_RECT = [41, 68, 158, 172], STICKER_RECT = [62, 104, 116, 124];
+
+const THEMES = [
+ { key: 'aero', name: 'Frutiger Aero', tag: 'YOURS', species: ['glub', 'adult'],
+   desc: 'Clear aqua shell filled with water and floating bubbles. A sky-and-grass faceplate with glossy bubbles printed on it, aqua gel buttons, and a chain of clear beads.',
+   shell: () => physical({ color: '#7fe6f2', transmission: .95, thickness: 18, roughness: .05, ior: 1.38, clearcoat: 1, clearcoatRoughness: .02, attenuationColor: new THREE.Color('#1ab8d8'), attenuationDistance: 60, iridescence: .25, transparent: true }),
+   interior: (scene) => {
+     const water = new THREE.Mesh(new THREE.ShapeGeometry(svgPathShape(SHELL), 64), standard({ map: canvasTex(240, 300, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#d9fbff'); gr.addColorStop(.45, '#58d3ec'); gr.addColorStop(1, '#0a6fa8'); g.fillStyle = gr; g.fillRect(0, 0, w, h); g.globalAlpha = .35; for (let i = 0; i < 12; i++) { g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); const y = 30 + i * 22; g.moveTo(0, y); for (let x = 0; x <= w; x += 10) g.lineTo(x, y + Math.sin(x / 18 + i) * 3); g.stroke(); } }), roughness: .3 }));
+     capUV(water.geometry, 0, 0, 240, 300); water.scale.set(.93, .93, 1); water.position.z = 4; scene.add(water);
+     const bub = physical({ color: '#ffffff', transmission: 1, roughness: 0, thickness: .4, ior: 1.2, iridescence: 1, iridescenceIOR: 1.3, transparent: true });
+     for (let i = 0; i < 46; i++) { const r = 1.4 + rnd() ** 2 * 6; const a = rnd() * Math.PI * 2, d = Math.sqrt(rnd()) * .85; const s = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), bub); s.position.set(Math.cos(a) * d * 96, Math.sin(a) * d * 112, 8 + rnd() * 18); scene.add(s); }
+   },
+   plate: { shape: 'face', bg: (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#7fd3ff'); gr.addColorStop(.55, '#e9fbff'); gr.addColorStop(.56, '#8be05a'); gr.addColorStop(1, '#3f9d1e'); g.fillStyle = gr; g.fillRect(0, 0, w, h); },
+     art: id => `<ellipse cx="120" cy="196" rx="120" ry="40" fill="#6cc83a" opacity=".55"/>${[[58, 100, 7], [178, 110, 9], [64, 196, 6], [182, 200, 8], [150, 84, 4], [90, 86, 3]].map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff" fill-opacity=".25" stroke="#fff" stroke-opacity=".8" stroke-width=".8"/><ellipse cx="${x - r * .35}" cy="${y - r * .4}" rx="${r * .35}" ry="${r * .2}" fill="#fff" opacity=".9"/>`).join('')}
+       ${arcLogo(id, 'NIBBLO', '#ffffff', { size: 12, spacing: 2.6, stroke: 'stroke="#1d8fc7" stroke-width=".9" paint-order="stroke"' })}${icons(0, 0, '#0d6e9e', '#ffffff', .8)}`,
+     mat: t => physical({ map: t, roughness: .12, clearcoat: 1, clearcoatRoughness: .02 }) },
+   lcd: { bg: ['#d8f3f2', '#a9d8d0'], ink: [10, 50, 70] },
+   button: () => physical({ color: '#59e05a', roughness: .05, transmission: .5, thickness: 4, clearcoat: 1, clearcoatRoughness: 0, ior: 1.4 }),
+   collar: () => physical({ color: '#e8fbff', roughness: .1, clearcoat: 1 }),
+   chain: () => physical({ color: '#ffffff', transmission: 1, roughness: .02, thickness: 2, ior: 1.5, iridescence: .6 }) },
+
+ { key: 'luna', name: 'Windows XP', tag: 'YOURS', species: ['fluff', 'adult'],
+   desc: 'Luna blue with a lighter top, Bliss printed on the faceplate, a white italic logo. The buttons are a blue gel square, the green Start pill and the red close X.',
+   shell: () => physical({ color: '#ffffff', roughness: .28, clearcoat: 1, clearcoatRoughness: .04 }),
+   shellMap: () => canvasTex(480, 600, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#5f95ff'); gr.addColorStop(.2, '#2a62e0'); gr.addColorStop(.75, '#1a48c4'); gr.addColorStop(1, '#123a9e'); g.fillStyle = gr; g.fillRect(0, 0, w, h); }),
+   plate: { shape: 'face', bg: async (g, w, h) => { const img = await loadImg('/work/wallpaper.jpg'); const s = Math.max(w / img.width, h / img.height) * 1.25; g.drawImage(img, (w - img.width * s) / 2 - w * .1, (h - img.height * s) / 2 + h * .05, img.width * s, img.height * s); },
+     art: id => `<rect x="41" y="68" width="158" height="44" fill="url(#${id}sky)" opacity="0"/>${arcLogo(id, 'Nibblo', '#ffffff', { size: 14, spacing: 1, font: 'Trebuchet MS,DejaVu Sans,sans-serif', weight: 'bold', stroke: 'stroke="#0d3a9e" stroke-width="1.4" paint-order="stroke" font-style="italic"' })}
+       <rect x="138" y="94" width="26" height="8" rx="4" fill="#f08a1c"/><text x="151" y="100.4" text-anchor="middle" font-family="${FONT}" font-size="5" font-weight="bold" fill="#fff">XP</text>${icons(0, 0, '#ffffff', '#1f56c9', .85)}`,
+     mat: t => physical({ map: t, roughness: .28, clearcoat: .8, clearcoatRoughness: .1 }) },
+   button: i => physical({ color: ['#3a7cf0', '#3fa83a', '#e2593b'][i], roughness: .12, clearcoat: 1, clearcoatRoughness: .02 }),
+   buttonShape: ['square', 'pill', 'x'],
+   collar: () => physical({ color: '#dfe7f7', roughness: .25, metalness: .2, clearcoat: 1 }),
+   chain: () => standard({ color: '#e3e7ec', metalness: 1, roughness: .18 }) },
+
+ { key: 'vista', name: 'Vista', tag: 'YOURS', species: ['dusk', 'adult'],
+   desc: 'Piano-black gloss with aurora light swept across a smoked-glass faceplate. The middle button is a glowing glass orb; the other two are clear glass.',
+   shell: () => physical({ color: '#08090c', roughness: .08, clearcoat: 1, clearcoatRoughness: .01, metalness: .1 }),
+   plate: { shape: 'face', bg: (g, w, h) => { g.fillStyle = '#05080d'; g.fillRect(0, 0, w, h); const sw = (c, y0, a, wd) => { g.save(); g.globalAlpha = a; g.filter = 'blur(10px)'; g.strokeStyle = c; g.lineWidth = wd; g.beginPath(); g.moveTo(-40, h * y0); g.bezierCurveTo(w * .3, h * (y0 - .35), w * .7, h * (y0 + .25), w + 40, h * (y0 - .1)); g.stroke(); g.restore(); }; sw('#19e3c0', .62, .7, 38); sw('#3a8dff', .52, .65, 26); sw('#9cff6a', .7, .35, 14); sw('#ffffff', .58, .5, 4); },
+     art: id => `${arcLogo(id, 'Nibblo', '#e6f4ff', { size: 13, spacing: 1.6, font: 'Segoe UI,DejaVu Sans,sans-serif', weight: 'normal' })}${icons(0, 0, '#bfe4ff', '#ffffff', .12)}`,
+     mat: t => physical({ map: t, roughness: .05, clearcoat: 1, clearcoatRoughness: 0, emissive: '#ffffff', emissiveMap: t, emissiveIntensity: .35 }) },
+   lcd: { bg: ['#d7ecf5', '#a9c9d8'], ink: [12, 30, 48] },
+   button: i => i === 1 ? physical({ color: '#7fd0ff', transmission: .9, thickness: 6, roughness: 0, clearcoat: 1, ior: 1.5 }) : physical({ color: '#1a1f26', transmission: .6, thickness: 3, roughness: .02, clearcoat: 1 }),
+   orb: true,
+   collar: () => physical({ color: '#2b3038', roughness: .05, metalness: .8, clearcoat: 1 }),
+   chain: () => standard({ color: '#202428', metalness: 1, roughness: .12 }) },
+
+ { key: 'dorfic', name: 'DORFic', tag: 'YOURS', species: ['tuft', 'adult'],
+   desc: 'Sun-bleached white, matte and sterile. Orange-red wayfinding stripes run across the shell, the faceplate is a technical sign (UNIT 03, arrows, grid), and the buttons are brushed steel with orange rings.',
+   shell: () => physical({ color: '#ffffff', roughness: .62, roughnessMap: noiseMap(4, 170, 200), clearcoat: .15, clearcoatRoughness: .5 }),
+   shellMap: () => canvasTex(480, 600, (g, w, h) => { g.fillStyle = '#f1f0ec'; g.fillRect(0, 0, w, h); g.save(); g.translate(w * .2, h * .95); g.rotate(-Math.PI / 5); for (let i = 0; i < 4; i++) { g.fillStyle = i === 1 ? '#ff4a1c' : '#ff6a35'; g.fillRect(-60, -i * 26 - 18, w * 1.3, i === 1 ? 14 : 5); } g.restore(); g.strokeStyle = 'rgba(0,0,0,.08)'; g.lineWidth = 1; for (let y = 40; y < h; y += 40) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } }),
+   plate: { shape: 'face', bg: (g, w, h) => { g.fillStyle = '#fbfbf8'; g.fillRect(0, 0, w, h); g.strokeStyle = 'rgba(0,0,0,.07)'; g.lineWidth = 2; for (let x = 0; x < w; x += 24) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } for (let y = 0; y < h; y += 24) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); } },
+     art: id => `<rect x="41" y="226" width="158" height="5" fill="#ff4a1c"/><rect x="41" y="233" width="158" height="1.6" fill="#ff4a1c"/>
+       <text x="120" y="96" text-anchor="middle" font-family="Helvetica,Arial,DejaVu Sans,sans-serif" font-weight="bold" font-size="14" letter-spacing="-.3" fill="#111">nibblo</text>
+       <text x="120" y="104" text-anchor="middle" font-family="Helvetica,DejaVu Sans,sans-serif" font-size="4.6" fill="#ff4a1c" letter-spacing=".8">UNIT 03 / SECTOR K  →</text>
+       ${icons(0, 0, '#111111', '#ffffff', 0)}<text x="120" y="210" text-anchor="middle" font-family="Helvetica,DejaVu Sans,sans-serif" font-size="4" fill="#999" letter-spacing="1.4">KEEP SCREEN CLEAN · DO NOT LEAVE UNATTENDED</text>`,
+     mat: t => physical({ map: t, roughness: .55 }) },
+   lcd: { bg: ['#e9ece4', '#c8ccc2'], ink: [20, 20, 20] },
+   button: () => standard({ color: '#d0d4d9', metalness: 1, roughness: .32, roughnessMap: noiseMap(1, 120, 255) }),
+   collar: () => physical({ color: '#ff4a1c', roughness: .5 }),
+   chain: () => standard({ color: '#c9cdd2', metalness: 1, roughness: .3 }) },
+
+ { key: 'grunge', name: 'Grungy', tag: 'YOURS', species: ['groove', 'adult'],
+   desc: 'Beat up and loved too hard: scratched, chipped olive plastic with grime in the edges, peeling stickers, a strip of silver duct tape, MINE scrawled on the tape in marker and a crack across the screen glass.',
+   shell: () => physical({ color: '#ffffff', roughness: .6, roughnessMap: noiseMap(3, 120, 255), clearcoat: .25, clearcoatRoughness: .45 }),
+   shellMap: () => canvasTex(720, 900, (g, w, h) => {
+     g.fillStyle = '#6f6a3a'; g.fillRect(0, 0, w, h);
+     for (let i = 0; i < 9000; i++) { g.fillStyle = `rgba(${rnd() < .5 ? '0,0,0' : '255,255,230'},${rnd() * .07})`; g.fillRect(rnd() * w, rnd() * h, 2, 2); }
+     g.lineCap = 'round'; for (let i = 0; i < 260; i++) { const x = rnd() * w, y = rnd() * h, a = rnd() * Math.PI, l = 6 + rnd() ** 2 * 70; g.strokeStyle = `rgba(230,225,190,${.12 + rnd() * .35})`; g.lineWidth = .6 + rnd() * 1.4; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke(); }
+     for (let i = 0; i < 40; i++) { const x = rnd() * w, y = rnd() * h, r = 3 + rnd() * 10; g.fillStyle = 'rgba(210,205,170,.85)'; g.beginPath(); for (let k = 0; k < 9; k++) { const a = k / 9 * Math.PI * 2, rr = r * (.5 + rnd() * .6); g.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } g.fill(); }
+     const rg = g.createRadialGradient(w * .48, h * .52, w * .25, w * .5, h * .55, w * .62); rg.addColorStop(0, 'rgba(0,0,0,0)'); rg.addColorStop(1, 'rgba(25,18,5,.75)'); g.fillStyle = rg; g.fillRect(0, 0, w, h);
+     g.globalAlpha = .5; g.fillStyle = '#2a2208'; for (let i = 0; i < 18; i++) { g.filter = 'blur(6px)'; g.beginPath(); g.ellipse(rnd() * w, rnd() * h, 10 + rnd() * 40, 6 + rnd() * 18, rnd() * 3, 0, 7); g.fill(); } g.filter = 'none'; g.globalAlpha = 1; }),
+   plate: { shape: 'face', bg: (g, w, h) => { g.fillStyle = '#d9cfb2'; g.fillRect(0, 0, w, h); for (let i = 0; i < 160; i++) { g.strokeStyle = `rgba(80,60,30,${rnd() * .3})`; g.lineWidth = .5 + rnd(); const x = rnd() * w, y = rnd() * h; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (rnd() - .5) * 60, y + (rnd() - .5) * 20); g.stroke(); } const rg = g.createRadialGradient(w / 2, h / 2, w * .2, w / 2, h / 2, w * .7); rg.addColorStop(0, 'rgba(0,0,0,0)'); rg.addColorStop(1, 'rgba(60,40,10,.55)'); g.fillStyle = rg; g.fillRect(0, 0, w, h); },
+     art: id => `${arcLogo(id, 'NIBBLO', '#6b2a1a', { size: 11, spacing: 2.2 })}${icons(0, 0, '#4a3a20', '#efe6cc', .5)}
+       
+       
+       <g transform="translate(58 150) rotate(-14)"><rect x="-14" y="-9" width="28" height="18" rx="3" fill="#ffd400" stroke="#000" stroke-width=".8"/><text x="0" y="3.5" text-anchor="middle" font-family="${FONT}" font-weight="bold" font-size="9" fill="#000">K</text><path d="M8 9 l6 -6 v6 z" fill="#c9b100"/></g>`,
+     mat: t => physical({ map: t, roughness: .6, clearcoat: .2 }) },
+   lcd: { bg: ['#b9c49a', '#93a074'], ink: [24, 28, 18], crack: true },
+   tape: true,
+   button: () => physical({ color: '#8f8b80', roughness: .75 }),
+   collar: () => physical({ color: '#3a361d', roughness: .8 }),
+   chain: () => standard({ color: '#8a7d64', metalness: 1, roughness: .55 }) },
+
+ { key: 'session', name: 'Session 0317', tag: 'MINE', species: ['static', 'adult'],
+   desc: "The story's own. Smoked black see-through shell with the board inside glowing red. The faceplate has scanlines and a frozen clock reading 23:47 17.03.2004, the screen is red, and the buttons are dark red glass.",
+   shell: () => physical({ color: '#25252b', transmission: .75, thickness: 12, roughness: .1, ior: 1.45, clearcoat: 1, clearcoatRoughness: .02, attenuationColor: new THREE.Color('#0a0a0e'), attenuationDistance: 20, transparent: true }),
+   interior: async (scene, id) => {
+     const red = canvasTex(480, 600, (g, w, h) => { g.fillStyle = '#060406'; g.fillRect(0, 0, w, h); g.strokeStyle = '#ff2a2a'; g.lineWidth = 2.5; g.shadowColor = '#ff0000'; g.shadowBlur = 14; for (let i = 0; i < 26; i++) { let x = 40 + rnd() * (w - 80), y = 60 + rnd() * (h - 120); g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 5; k++) { if (rnd() < .5) x += (rnd() - .5) * 120; else y += (rnd() - .5) * 120; g.lineTo(x, y); } g.stroke(); g.fillStyle = '#ff5050'; g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill(); } });
+     const board = new THREE.Mesh(new THREE.ShapeGeometry(svgPathShape(SHELL), 64), standard({ color: '#140608', emissive: '#ffffff', emissiveMap: red, emissiveIntensity: 1.6, roughness: .6 }));
+     capUV(board.geometry, 0, 0, 240, 300); board.scale.set(.93, .93, 1); board.position.z = 6; scene.add(board);
+     const l = new THREE.PointLight('#ff2020', 2400, 260); l.position.set(0, -40, 10); scene.add(l);
+   },
+   plate: { shape: 'face', bg: (g, w, h) => { g.fillStyle = '#0b0b0d'; g.fillRect(0, 0, w, h); g.fillStyle = 'rgba(255,255,255,.04)'; for (let y = 0; y < h; y += 6) g.fillRect(0, y, w, 2); for (let i = 0; i < 9; i++) { g.fillStyle = `rgba(255,${30 + rnd() * 40},40,${.15 + rnd() * .3})`; g.fillRect(rnd() * w, rnd() * h, 20 + rnd() * 120, 3 + rnd() * 8); } },
+     art: id => `${arcLogo(id, 'SESSION 0317', '#ff3030', { size: 9.5, spacing: 2.4, font: 'Courier New,DejaVu Sans Mono,monospace' })}
+       <text x="120" y="236" text-anchor="middle" font-family="Courier New,DejaVu Sans Mono,monospace" font-size="4.6" fill="#ff5a5a" letter-spacing=".8">23:47 · 17.03.2004</text>${icons(0, 0, '#ff4a4a', '#ffffff', .05)}`,
+     mat: t => physical({ map: t, roughness: .2, clearcoat: 1, emissive: '#ffffff', emissiveMap: t, emissiveIntensity: .6 }) },
+   lcd: { bg: ['#1a0607', '#0d0304'], ink: [255, 60, 50], glow: true },
+   button: () => physical({ color: '#7a0d12', transmission: .6, thickness: 5, roughness: .05, clearcoat: 1, emissive: '#3a0003' }),
+   collar: () => physical({ color: '#111114', roughness: .2, metalness: .6 }),
+   chain: () => standard({ color: '#2a2a2e', metalness: 1, roughness: .25 }) },
+
+ { key: 'meteor', name: 'KX-1147', tag: 'MINE', species: ['shard', 'adult'],
+   desc: 'Carved from the meteor that hit Bliss: black crusted rock with violet light leaking through the cracks, an obsidian faceplate with glowing runes, and crystal buttons.',
+   shell: () => physical({ color: '#ffffff', roughness: .9, roughnessMap: noiseMap(5, 150, 255), clearcoat: .05, emissive: '#ffffff', emissiveIntensity: 2.2 }),
+   shellMap: () => canvasTex(720, 900, (g, w, h) => { g.fillStyle = '#1b1820'; g.fillRect(0, 0, w, h); for (let i = 0; i < 24000; i++) { const v = rnd(); g.fillStyle = `rgba(${v < .5 ? '0,0,0' : '120,110,135'},${rnd() * .18})`; const s = 1 + rnd() * 4; g.fillRect(rnd() * w, rnd() * h, s, s); } for (let i = 0; i < 70; i++) { g.fillStyle = `rgba(0,0,0,${.2 + rnd() * .3})`; g.beginPath(); g.ellipse(rnd() * w, rnd() * h, 4 + rnd() * 20, 3 + rnd() * 12, rnd() * 3, 0, 7); g.fill(); } }),
+   shellEmissive: () => canvasTex(720, 900, (g, w, h) => { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); g.lineCap = 'round'; for (let i = 0; i < 16; i++) { let x = rnd() * w, y = rnd() * h; const pts = [[x, y]]; for (let k = 0; k < 9; k++) { x += (rnd() - .5) * 70; y += (rnd() - .5) * 70; pts.push([x, y]); } [[16, 'rgba(120,40,255,.25)'], [7, 'rgba(170,90,255,.6)'], [2.2, '#f0d8ff']].forEach(([lw, c]) => { g.strokeStyle = c; g.lineWidth = lw; g.filter = lw > 10 ? 'blur(6px)' : 'none'; g.beginPath(); pts.forEach(([a, b], j) => j ? g.lineTo(a, b) : g.moveTo(a, b)); g.stroke(); }); } g.filter = 'none'; }),
+   plate: { shape: 'face', bg: (g, w, h) => { const gr = g.createLinearGradient(0, 0, w, h); gr.addColorStop(0, '#120f18'); gr.addColorStop(1, '#05040a'); g.fillStyle = gr; g.fillRect(0, 0, w, h); },
+     art: id => `${arcLogo(id, 'ᚾ I B B L O', '#c9a6ff', { size: 11, spacing: 2.6 })}${icons(0, 0, '#c9a6ff', '#000000', .2)}
+       ${[[56, 150], [184, 150], [58, 190], [182, 190]].map(([x, y]) => `<path transform="translate(${x} ${y})" d="M0 -6 L3 0 L0 6 L-3 0 Z M-5 0 h10" stroke="#b07bff" stroke-width=".8" fill="none" opacity=".8"/>`).join('')}`,
+     mat: t => physical({ map: t, roughness: .04, clearcoat: 1, clearcoatRoughness: 0, emissive: '#ffffff', emissiveMap: t, emissiveIntensity: .5 }) },
+   lcd: { bg: ['#e6d8ff', '#b9a3e8'], ink: [40, 10, 70] },
+   button: () => physical({ color: '#a46bff', transmission: .85, thickness: 8, roughness: .02, ior: 1.7, clearcoat: 1, emissive: '#3a0a80', emissiveIntensity: .6 }),
+   buttonShape: ['gem', 'gem', 'gem'],
+   collar: () => standard({ color: '#121014', roughness: .9 }),
+   chain: () => standard({ color: '#1e1b22', metalness: 1, roughness: .4 }) },
+
+ { key: 'studio', name: 'Studio', tag: 'MINE', species: ['groove', 'adult'],
+   desc: "Built like Ramsey's old gear: a lacquered walnut body with a brushed brass faceplate, engraved like an amp ('MODEL 2003 · STOCKHOLM'), a tiny VU meter, and knurled brass knobs for buttons.",
+   shell: () => physical({ color: '#ffffff', roughness: .35, clearcoat: 1, clearcoatRoughness: .08 }),
+   shellMap: () => canvasTex(720, 900, (g, w, h) => { g.fillStyle = '#5a2e14'; g.fillRect(0, 0, w, h); for (let i = 0; i < 160; i++) { const y0 = rnd() * h; g.strokeStyle = `rgba(${rnd() < .6 ? '30,12,4' : '140,80,40'},${.15 + rnd() * .35})`; g.lineWidth = .6 + rnd() * 2.6; g.beginPath(); for (let x = 0; x <= w; x += 8) g.lineTo(x, y0 + Math.sin(x / (60 + i % 30) + i) * (6 + i % 9) + Math.sin(x / 13) * 1.5); g.stroke(); } [[w * .3, h * .7], [w * .75, h * .3]].forEach(([x, y]) => { for (let r = 4; r < 34; r += 4) { g.strokeStyle = 'rgba(30,12,4,.35)'; g.lineWidth = 1.2; g.beginPath(); g.ellipse(x, y, r * 1.6, r * .7, .1, 0, 7); g.stroke(); } }); }),
+   plate: { shape: 'face', bg: (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#e9cf8a'); gr.addColorStop(.5, '#c9a352'); gr.addColorStop(1, '#a8833a'); g.fillStyle = gr; g.fillRect(0, 0, w, h); for (let i = 0; i < 2600; i++) { g.strokeStyle = `rgba(${rnd() < .5 ? '255,245,210' : '90,60,10'},${rnd() * .18})`; g.lineWidth = .8; const y = rnd() * h; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y + (rnd() - .5) * 3); g.stroke(); } },
+     art: id => `${arcLogo(id, 'NIBBLO', '#3a2408', { size: 12, spacing: 3.2, font: 'Georgia,DejaVu Serif,serif' })}
+       <text x="120" y="234" text-anchor="middle" font-family="Georgia,DejaVu Serif,serif" font-size="3.8" fill="#3a2408" letter-spacing=".7">MODEL 2003 · STOCKHOLM</text>
+       <g transform="translate(120 104)"><path d="M-14 4 A16 16 0 0 1 14 4" fill="none" stroke="#3a2408" stroke-width=".8"/>${[-12, -6, 0, 6, 12].map(x => `<path d="M${x} ${-Math.sqrt(256 - x * x) + 4} l${x / 16 * 2} -2" stroke="#3a2408" stroke-width=".7"/>`).join('')}<path d="M0 4 L7 -9" stroke="#b01a12" stroke-width="1"/><circle cx="0" cy="4" r="1.6" fill="#3a2408"/></g>
+       ${iconRow(120, 222, ['bath', 'meter', 'scold', 'call'], '#3a2408', '#000000').replace(/opacity="\.75"/g, 'opacity="0"')}${[60, 84, 156, 180].map(x => `<circle cx="${x}" cy="118" r="2.2" fill="#3a2408" opacity=".7"/><circle cx="${x - .6}" cy="117.4" r=".8" fill="#fff" opacity=".4"/>`).join('')}`,
+     mat: t => physical({ map: t, metalness: .85, roughness: .32, clearcoat: .3 }) },
+   lcd: { bg: ['#f2d79a', '#d8b46a'], ink: [50, 26, 6] },
+   button: () => standard({ color: '#d9b25a', metalness: 1, roughness: .28 }),
+   buttonShape: ['knob', 'knob', 'knob'],
+   collar: () => standard({ color: '#1a1008', roughness: .6 }),
+   chain: () => standard({ color: '#d4ad55', metalness: 1, roughness: .22 }) },
+
+ { key: 'chrome', name: 'Y2K Chrome', tag: 'MINE', species: ['bliss', 'adult'], env: 'bliss',
+   desc: 'Liquid mirror chrome that reflects the Bliss sky and hill, a holographic faceplate that shifts colour, sparkles and a bubble logo, and pink jelly buttons. Pure year 2000.',
+   shell: () => physical({ color: '#ffffff', metalness: 1, roughness: .06, clearcoat: 1, clearcoatRoughness: 0 }),
+   plate: { shape: 'face', bg: (g, w, h) => { const gr = g.createLinearGradient(0, 0, w, h); ['#ffd6f5', '#c6e8ff', '#d8ffe8', '#fff3c4', '#ffd6f5'].forEach((c, i, a) => gr.addColorStop(i / (a.length - 1), c)); g.fillStyle = gr; g.fillRect(0, 0, w, h); },
+     art: id => `${arcLogo(id, 'nibblo', '#ff4fb4', { size: 15, spacing: 1, font: 'Arial Rounded MT Bold,DejaVu Sans,sans-serif', stroke: 'stroke="#ffffff" stroke-width="2.4" paint-order="stroke"' })}${[[56, 132, 5], [184, 128, 6], [62, 206, 4], [180, 204, 5], [150, 92, 3]].map(([x, y, r]) => `<path transform="translate(${x} ${y})" d="M0 ${-r} Q.8 -.8 ${r} 0 Q.8 .8 0 ${r} Q-.8 .8 ${-r} 0 Q-.8 -.8 0 ${-r}Z" fill="#fff"/>`).join('')}${icons(0, 0, '#c43b8f', '#ffffff', .6)}`,
+     mat: t => physical({ map: t, roughness: .18, metalness: .25, clearcoat: 1, iridescence: 1, iridescenceIOR: 1.6, iridescenceThicknessRange: [200, 900] }) },
+   lcd: { bg: ['#e8f0ff', '#c5d0ee'], ink: [40, 30, 80] },
+   button: () => physical({ color: '#ff6ec7', transmission: .7, thickness: 6, roughness: .02, clearcoat: 1, ior: 1.4 }),
+   collar: () => standard({ color: '#ffffff', metalness: 1, roughness: .05 }),
+   chain: () => standard({ color: '#ffffff', metalness: 1, roughness: .05 }) },
+
+ { key: 'glow', name: 'Glow in the Dark', tag: 'MINE', species: ['moss', 'adult'],
+   desc: 'Pale phosphor plastic that glows green, like the toys you charged under a lamp. A deep navy faceplate printed with glowing stars, and the screen lit from behind.',
+   shell: () => physical({ color: '#8fe04a', roughness: .38, clearcoat: .7, transmission: .15, thickness: 10, emissive: '#39ff00', emissiveIntensity: .42 }),
+   plate: { shape: 'face', bg: (g, w, h) => { const gr = g.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w * .7); gr.addColorStop(0, '#1b2a5a'); gr.addColorStop(1, '#070b1e'); g.fillStyle = gr; g.fillRect(0, 0, w, h); for (let i = 0; i < 180; i++) { g.fillStyle = `rgba(200,255,150,${.3 + rnd() * .7})`; const r = rnd() ** 3 * 3 + .6; g.beginPath(); g.arc(rnd() * w, rnd() * h, r, 0, 7); g.fill(); } },
+     art: id => `${arcLogo(id, 'NIBBLO', '#c8ff8a', { size: 12, spacing: 2.6 })}<path transform="translate(176 102)" d="M0 -8 A8 8 0 1 0 6 6 A6.5 6.5 0 1 1 0 -8Z" fill="#e8ffb8"/>${icons(0, 0, '#c8ff8a', '#ffffff', .08)}`,
+     mat: t => physical({ map: t, roughness: .25, clearcoat: .8, emissive: '#ffffff', emissiveMap: t, emissiveIntensity: .55 }) },
+   lcd: { bg: ['#d2ffb0', '#9fe07a'], ink: [10, 40, 10] }, lcdGlow: true,
+   button: () => physical({ color: '#9cf05a', roughness: .3, clearcoat: .8, emissive: '#3cff00', emissiveIntensity: .45 }),
+   collar: () => physical({ color: '#3d6a2a', roughness: .5 }),
+   chain: () => standard({ color: '#cfd8c4', metalness: 1, roughness: .3 }) },
+];
+
+// ── building one device ───────────────────────────────────────────────────
+async function plateTexture(th, id) {
+  const [x0, y0, w, h] = th.plate.shape === 'face' ? FACE_RECT : STICKER_RECT, PX = 6;
+  const cv = document.createElement('canvas'); cv.width = w * PX; cv.height = h * PX; const g = cv.getContext('2d');
+  if (th.plate.bg) await th.plate.bg(g, cv.width, cv.height);
+  const art = await svgImg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="${w}" height="${h}"><defs>${defsCommon(id, '#888888', '#cccccc')}</defs>${th.plate.art(id)}</svg>`);
+  g.drawImage(art, 0, 0, cv.width, cv.height);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+}
+function buttonMesh(shape, mat) {
+  if (shape === 'knob') { const gr = new THREE.Group(); const cyl = new THREE.Mesh(new THREE.CylinderGeometry(8.4, 8.8, 6, 40), mat); cyl.rotation.x = Math.PI / 2; cyl.position.z = 3; gr.add(cyl);
+    for (let i = 0; i < 28; i++) { const r = new THREE.Mesh(new THREE.BoxGeometry(.8, 1.4, 5.6), mat); const a = i / 28 * Math.PI * 2; r.position.set(Math.cos(a) * 8.6, Math.sin(a) * 8.6, 3); r.rotation.z = a; gr.add(r); }
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 6.5, .6, 40), new THREE.MeshStandardMaterial({ color: '#efd38a', metalness: 1, roughness: .15 })); cap.rotation.x = Math.PI / 2; cap.position.z = 6.2; gr.add(cap); return gr; }
+  if (shape === 'gem') { const m = new THREE.Mesh(new THREE.OctahedronGeometry(9, 0), mat); m.scale.set(1, 1, .55); m.rotation.z = Math.PI / 4; return m; }
+  if (shape === 'square') { const m = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 6, 1, 1, 1), mat); m.geometry = roundedBox(14, 14, 6, 3.5); return m; }
+  if (shape === 'pill') { const m = new THREE.Mesh(roundedBox(20, 12, 6, 5.8), mat); return m; }
+  if (shape === 'x') { const gr = new THREE.Group(); gr.add(new THREE.Mesh(roundedBox(14, 14, 6, 3.5), mat)); const xm = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .4 }); [1, -1].forEach(s => { const b = new THREE.Mesh(new THREE.BoxGeometry(10, 2, 1), xm); b.rotation.z = s * Math.PI / 4; b.position.z = 3.2; gr.add(b); }); return gr; }
+  const m = new THREE.Mesh(new THREE.SphereGeometry(8.6, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2), mat); m.rotation.x = Math.PI / 2; m.scale.set(1, .62, 1); return m;
+}
+function roundedBox(w, h, d, r) { const s = new THREE.Shape(); s.moveTo(-w / 2 + r, -h / 2); s.lineTo(w / 2 - r, -h / 2); s.quadraticCurveTo(w / 2, -h / 2, w / 2, -h / 2 + r); s.lineTo(w / 2, h / 2 - r); s.quadraticCurveTo(w / 2, h / 2, w / 2 - r, h / 2); s.lineTo(-w / 2 + r, h / 2); s.quadraticCurveTo(-w / 2, h / 2, -w / 2, h / 2 - r); s.lineTo(-w / 2, -h / 2 + r); s.quadraticCurveTo(-w / 2, -h / 2, -w / 2 + r, -h / 2);
+  const g = new THREE.ExtrudeGeometry(s, { depth: d - 2, bevelEnabled: true, bevelThickness: 1.4, bevelSize: 1.2, bevelSegments: 6, curveSegments: 16 }); return g; }
+
+async function build(th) {
+  const id = th.key + Math.round(Math.random() * 1e6);
+  const scene = new THREE.Scene(); scene.environment = th.env === 'bliss' ? blissEnv : envTex;
+  const key = new THREE.DirectionalLight(0xffffff, 2.6); key.position.set(-160, 220, 160); scene.add(key);
+  const rim = new THREE.DirectionalLight(0xbfd8ff, 1.2); rim.position.set(160, -40, 60); scene.add(rim);
+  scene.add(new THREE.AmbientLight(0xffffff, .05));
+  if (th.interior) await th.interior(scene, id);
+
+  const shellGeo = bulge(new THREE.ExtrudeGeometry(svgPathShape(SHELL), { depth: DEPTH, bevelEnabled: true, bevelThickness: 12, bevelSize: 9, bevelSegments: 12, curveSegments: 96 }));
+  shellGeo.translate(0, 0, -DEPTH / 2); capUV(shellGeo, 0, 0, 240, 300);
+  const shellMat = th.shell();
+  if (th.shellMap) shellMat.map = th.shellMap();
+  if (th.shellEmissive) shellMat.emissiveMap = th.shellEmissive();
+  else if (shellMat.emissive && shellMat.emissiveIntensity > 1) shellMat.emissiveIntensity = 0;
+  scene.add(new THREE.Mesh(shellGeo, shellMat));
+  const seam = new THREE.ExtrudeGeometry(svgPathShape(SHELL), { depth: .8, bevelEnabled: true, bevelThickness: .2, bevelSize: 9.6, bevelSegments: 2, curveSegments: 96 });
+  seam.translate(0, 0, -.4); scene.add(new THREE.Mesh(seam, standard({ color: '#111', roughness: .7, transparent: true, opacity: .6 })));
+
+  // faceplate
+  const shape = svgPathShape(FACE); shape.holes.push(roundRect(73, 127, 94, 84, 12));
+  const plateGeo = new THREE.ExtrudeGeometry(shape, { depth: 1.2, bevelEnabled: true, bevelThickness: .8, bevelSize: .8, bevelSegments: 4, curveSegments: 96 });
+  capUV(plateGeo, ...FACE_RECT); plateGeo.translate(0, 0, TOP - .6);
+  const plateTex = await plateTexture(th, id);
+  scene.add(new THREE.Mesh(plateGeo, [th.plate.mat(plateTex), standard({ color: '#cfc8b8', roughness: .5 })]));
+  const groove = new THREE.ExtrudeGeometry(svgPathShape(FACE), { depth: .4, bevelEnabled: true, bevelThickness: .2, bevelSize: 1.6, bevelSegments: 2, curveSegments: 96 });
+  groove.translate(0, 0, TOP - 1.6); scene.add(new THREE.Mesh(groove, standard({ color: '#111', roughness: .8 })));
+
+  // screen
+  const lz = TOP - 6;
+  const well = new THREE.ExtrudeGeometry(roundRect(73, 127, 94, 84, 12), { depth: 8, bevelEnabled: false, curveSegments: 48 }); well.translate(0, 0, lz - 1);
+  scene.add(new THREE.Mesh(well, standard({ color: '#15191c', roughness: .6 })));
+  const lcdTex = await lcdTexture(th.lcd || {}, ...th.species);
+  const lcd = new THREE.Mesh(new THREE.PlaneGeometry(88, 78), (th.lcd?.glow || th.lcdGlow) ? standard({ map: lcdTex, emissive: '#ffffff', emissiveMap: lcdTex, emissiveIntensity: th.lcd?.glow ? 1.2 : .5, roughness: .9 }) : standard({ map: lcdTex, roughness: .9, envMapIntensity: .35 }));
+  lcd.position.set(...P(120, 169), lz + 7.4); scene.add(lcd);
+  const lens = new THREE.Mesh(new THREE.ShapeGeometry(roundRect(74, 128, 92, 82, 11), 24), physical({ color: '#ffffff', transmission: 1, roughness: .02, thickness: 1, ior: 1.5, clearcoat: 1, transparent: true }));
+  lens.position.z = TOP - 1.2; scene.add(lens);
+  if (th.crack) { const crack = new THREE.Mesh(new THREE.PlaneGeometry(92, 82), standard({ transparent: true, depthWrite: false, map: canvasTex(460, 410, (g, w, h) => { g.strokeStyle = 'rgba(255,255,255,.95)'; g.lineWidth = 3; g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 2; const branch = (x, y, a, l, d) => { if (d > 4 || l < 8) return; const x2 = x + Math.cos(a) * l, y2 = y + Math.sin(a) * l; g.beginPath(); g.moveTo(x, y); g.lineTo(x2, y2); g.stroke(); branch(x2, y2, a + (rnd() - .5) * .9, l * .75, d + 1); if (rnd() < .6) branch(x2, y2, a + (rnd() < .5 ? -1 : 1) * (.5 + rnd() * .7), l * .55, d + 1); }; branch(w * .92, h * .08, 2.4, 70, 0); branch(w * .92, h * .08, 1.9, 60, 0); }), roughness: .1 }));
+    crack.position.set(...P(120, 169), TOP - .3); crack.renderOrder = 5; scene.add(crack); }
+  if (th.tape) { const tape = new THREE.Mesh(new THREE.PlaneGeometry(74, 20, 1, 1), standard({ map: canvasTex(370, 100, (g, w, h) => { g.fillStyle = '#b9bcc2'; g.fillRect(0, 0, w, h); for (let i = 0; i < 300; i++) { g.strokeStyle = `rgba(${rnd() < .5 ? '255,255,255' : '60,60,60'},${rnd() * .25})`; g.beginPath(); const y = rnd() * h; g.moveTo(0, y); g.lineTo(w, y + (rnd() - .5) * 4); g.stroke(); } g.fillStyle = 'rgba(0,0,0,.25)'; for (let x = 0; x < w; x += 4) { g.fillRect(x, 0, 2, rnd() * 5); g.fillRect(x, h - rnd() * 5, 2, 5); } g.save(); g.translate(w / 2, h / 2 + 4); g.rotate(-.05); g.font = 'bold 64px Comic Sans MS, DejaVu Sans, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = 'rgba(15,15,20,.9)'; g.fillText('MINE', 0, 0); g.restore(); }), metalness: .6, roughness: .45, transparent: true }));
+    tape.position.set(...P(172, 96), TOP + 1.9); tape.rotation.z = -.62; scene.add(tape); }
+
+  // buttons
+  const collarMat = th.collar(), POS = [[88, 256], [120, 262], [152, 256]];
+  POS.forEach(([x, y], i) => {
+    const [px, py] = P(x, y), z = surf(px, py);
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(10.4, 1.9, 16, 48), collarMat); collar.position.set(px, py, z - .6); scene.add(collar);
+    const pit = new THREE.Mesh(new THREE.CircleGeometry(10.4, 48), standard({ color: '#0a0a0a' })); pit.position.set(px, py, z - 1.2); scene.add(pit);
+    const b = buttonMesh(th.buttonShape?.[i], th.button(i)); b.position.set(px, py, z - 1); scene.add(b);
+    if (th.orb && i === 1) { const core = new THREE.Mesh(new THREE.SphereGeometry(3.4, 24, 16), standard({ color: '#9fe8ff', emissive: '#39b9ff', emissiveIntensity: 3 })); core.position.set(px, py, z + 1.6); scene.add(core); }
+  });
+
+  // loop + chain
+  const tab = new THREE.Mesh(new THREE.TorusGeometry(9, 4.2, 20, 40), shellMat); tab.position.set(...P(120, 44), 0); scene.add(tab);
+  const ballMat = th.chain();
+  for (let i = 0; i <= 30; i++) { const a = Math.PI * (0.08 + 1.84 * i / 30) + Math.PI / 2; const b = new THREE.Mesh(new THREE.SphereGeometry(2.5, 16, 12), ballMat); b.position.set(Math.cos(a) * 21, P(0, 22)[1] + Math.sin(a) * 19 + 2, 2 * Math.sin(i)); scene.add(b); }
+  const clasp = new THREE.Mesh(new THREE.CylinderGeometry(3, 3, 9, 20), ballMat); clasp.position.set(...P(120, 30), 0); scene.add(clasp);
+
+  const cam = new THREE.PerspectiveCamera(17.5, W / H, 10, 3000); cam.position.set(0, 14, 1010); cam.lookAt(0, 14, 0);
+  renderer.render(scene, cam);
+  const url = renderer.domElement.toDataURL('image/png');
+  scene.traverse(o => { o.geometry?.dispose?.(); });
+  return url;
+}
+
+const wrap = document.getElementById('wrap');
+for (const th of THEMES) {
+  const el = document.createElement('div'); el.className = 'card';
+  const img = document.createElement('img'); img.src = await build(th);
+  el.innerHTML = `<h3>${th.name}</h3>`; el.appendChild(img);
+  const p = document.createElement('p'); p.innerHTML = `<span class="tag">${th.tag === 'MINE' ? 'MY IDEA' : 'YOUR PICK'}</span> · ${th.desc}`; el.appendChild(p);
+  wrap.appendChild(el);
+}
+document.body.dataset.done = '1';
+</script>
+</body></html>

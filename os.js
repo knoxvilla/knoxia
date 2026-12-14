@@ -18,6 +18,12 @@ let globalEventsAttached = false;
 let screensaverActivityAttached = false;
 let shellDocumentEventsAttached = false;
 
+// ── Version ────────────────────────────────────────────────────────────────
+// Single source of truth for the OS version shown in System Properties and
+// the monitor BIOS screens (main.js reads window.KNOXIA_BUILD).
+const KNOXIA_BUILD = { version: '0.9.0', build: '2026.11' };
+window.KNOXIA_BUILD = KNOXIA_BUILD;
+
 // ── Supabase config ──────────────────────────────────────────────────────────
 const _SUPA_URL = 'https://tmgyzqmelczjqlebmgpv.supabase.co';
 const _SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRtZ3l6cW1lbGN6anFsZWJtZ3B2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE2MjYyMTYsImV4cCI6MjA5NzIwMjIxNn0.YqR0tyNbQA8uLFuikwmk0GfxBHUXkNrdS4x5YCCziXU';
@@ -45,8 +51,8 @@ const VFS = {
                 type: 'folder',
                 modified: 'July 24, 2026',
                 children: {
-                    'Silver (demo 2025).mp3': { type: 'audio', label: 'Silver (demo 2025)', url: './music/track_01.mp3', size:'5.8 MB', modified:'November 18, 2025' },
-                    'Untitled (Instrumental, 2025).mp3': { type: 'audio', label: 'Untitled (Instrumental, 2025)', url: './music/track_02.mp3', size:'4.9 MB', modified:'December 2, 2025' },
+                    'Silver (demo 2025).mp3': { type: 'audio', label: 'Silver (demo 2025)', url: './music/track_01.mp3', size:'9.0 MB', modified:'November 18, 2025' },
+                    'Untitled (Instrumental, 2025).mp3': { type: 'audio', label: 'Untitled (Instrumental, 2025)', url: './music/track_02.mp3', size:'3.3 MB', modified:'December 2, 2025' },
                 },
             },
             'Playlists': {
@@ -140,6 +146,13 @@ function writeSetting(key, value) {
     catch (error) {}
     window.dispatchEvent(new CustomEvent('knoxia:settings-changed', { detail:{ key, value } }));
 }
+
+// Device-level "reduce motion" preference, used as the default for the
+// in-site Reduce interface motion setting until the visitor changes it.
+const PREFERS_REDUCED_MOTION = (() => {
+    try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+    catch (error) { return false; }
+})();
 
 function settingEnabled(key, fallback = true) {
     return readSetting(key, fallback ? '1' : '0') === '1';
@@ -299,6 +312,10 @@ function loadTrack(idx) {
             loadTrack(next); playTrack(true);
         } else if (currentTrack < playlist.length - 1) {
             nextTrack();
+        } else {
+            // Last track finished with no repeat/shuffle: bring the room
+            // ambience back instead of leaving the desktop silent.
+            _fadeAmbience(Number(readSetting('os_ambience', '28')) / 100, 2);
         }
     });
 }
@@ -495,7 +512,7 @@ function taskbarButtonFor(id) {
 function animateWindowTaskbar(w, restoring, onComplete) {
     w.motion?.cancel();
     const finish = () => { w.motion = null; onComplete(); };
-    if (settingEnabled('reduce_motion', false) || typeof w.el.animate !== 'function') {
+    if (settingEnabled('reduce_motion', PREFERS_REDUCED_MOTION) || typeof w.el.animate !== 'function') {
         finish();
         return;
     }
@@ -598,7 +615,7 @@ function toggleMaximize(id) {
         btn.title = w.maximized ? 'Restore Down' : 'Maximize';
         btn.setAttribute('aria-label', `${w.maximized ? 'Restore' : 'Maximize'} ${w.title}`);
     }
-    if (!settingEnabled('reduce_motion', false) && typeof w.el.animate === 'function') {
+    if (!settingEnabled('reduce_motion', PREFERS_REDUCED_MOTION) && typeof w.el.animate === 'function') {
         const after = w.el.getBoundingClientRect();
         w.el.animate([
             { transform:`translate(${before.left-after.left}px, ${before.top-after.top}px) scale(${before.width/after.width}, ${before.height/after.height})` },
@@ -1971,7 +1988,7 @@ function openMusicPlayerLegacy() {
     const info  = el('div', 'wmp-info');
     // Album art + track info row
     const infoRow = el('div'); infoRow.style.cssText = 'display:flex;align-items:center;gap:8px;padding:6px 8px 2px;background:#000;';
-    const albumArt = el('img'); albumArt.src = './music/covermain.png';
+    const albumArt = el('img'); albumArt.src = './music/covermain.jpg';
     albumArt.style.cssText = 'width:48px;height:48px;object-fit:cover;border-radius:2px;border:1px solid rgba(255,255,255,0.15);flex-shrink:0;';
     albumArt.onerror = () => albumArt.style.display = 'none';
     const infoText = el('div'); infoText.style.cssText = 'flex:1;overflow:hidden;';
@@ -2369,7 +2386,7 @@ function openMusicPlayer() {
     const nowPane = makePane('now', 'wmp9-now-pane');
     const nowLayout = el('div', 'wmp9-now-layout');
     const artworkFrame = el('div', 'wmp9-artwork-frame');
-    const artwork = el('img', 'wmp9-artwork'); artwork.src = './music/covermain.png'; artwork.alt = '';
+    const artwork = el('img', 'wmp9-artwork'); artwork.src = './music/covermain.jpg'; artwork.alt = '';
     const artworkShine = el('div', 'wmp9-artwork-shine');
     const recoveredStamp = el('div', 'wmp9-recovered-stamp'); recoveredStamp.textContent = 'RECOVERED SIGNAL';
     artworkFrame.append(artwork, artworkShine, recoveredStamp);
@@ -3149,12 +3166,12 @@ function openDateSettings() {
 }
 
 function applyAccessibilitySettings() {
-    document.body.classList.toggle('knoxia-reduce-motion', settingEnabled('reduce_motion',false));
+    document.body.classList.toggle('knoxia-reduce-motion', settingEnabled('reduce_motion',PREFERS_REDUCED_MOTION));
     document.body.classList.toggle('knoxia-high-contrast', settingEnabled('high_contrast',false));
 }
 
 function openAccessibilitySettings() {
-    const motion = settingsCheck('Reduce interface motion','reduce_motion',false,'Minimizes KnoxiaOS window and menu animation.');
+    const motion = settingsCheck('Reduce interface motion','reduce_motion',PREFERS_REDUCED_MOTION,'Minimizes KnoxiaOS window and menu animation.');
     const contrast = settingsCheck('Use high contrast','high_contrast',false,'Increases contrast inside KnoxiaOS.');
     motion.querySelector('input').addEventListener('change',applyAccessibilitySettings);
     contrast.querySelector('input').addEventListener('change',applyAccessibilitySettings);
@@ -3217,7 +3234,7 @@ function openSysInfo() {
     const logo = el('div'); logo.appendChild(makeXPIcon('info', 48));
     const info = el('div');
     const name = el('div', 'sysinfo-os-name'); name.textContent = 'KnoxiaOS';
-    const ver  = el('div', 'sysinfo-os-version'); ver.textContent = 'Version 1.0.4 — Build 2025';
+    const ver  = el('div', 'sysinfo-os-version'); ver.textContent = `Version ${KNOXIA_BUILD.version} — Build ${KNOXIA_BUILD.build}`;
     info.append(name, ver);
     header.append(logo, info);
     body.appendChild(header);
@@ -4111,6 +4128,9 @@ function _resetScreensaverTimer() {
 
 function startScreensaver() {
     if(_ssActive) return;
+    // Don't black out the desktop while someone is listening to music;
+    // check again after another idle period.
+    if (audio && !audio.paused) { _resetScreensaverTimer(); return; }
     _ssActive=true;
 
     const ss=el('div'); ss.id='screensaver';
@@ -4143,8 +4163,12 @@ function startScreensaver() {
     setColor(colors[0]);
 
     let ssRAF;
-    function animate(){
-        x+=vx; y+=vy;
+    // Speeds above are tuned in pixels per 60 Hz frame; scale by real elapsed
+    // time so the logo moves at the same speed on 120/144 Hz screens.
+    let ssLast=performance.now();
+    function animate(now=performance.now()){
+        const step=Math.min((now-ssLast)/16.667, 3); ssLast=now;
+        x+=vx*step; y+=vy*step;
         let bounced=false;
         if(x<=0){x=0;vx=Math.abs(vx);bounced=true;}
         if(x>=W()-120){x=W()-120;vx=-Math.abs(vx);bounced=true;}
@@ -4161,6 +4185,10 @@ function startScreensaver() {
         _ssActive=false;
         cancelAnimationFrame(ssRAF);
         ss.remove();
+        // Drop whichever one-shot listeners didn't fire, so they can't
+        // re-run dismiss later.
+        document.removeEventListener('keydown',dismiss);
+        document.removeEventListener('mousemove',dismiss);
         _resetScreensaverTimer();
     }
     ss.addEventListener('click',dismiss);
@@ -4197,7 +4225,9 @@ function showWelcomePopup() {
 
     const popup = el('div', 'xp-window');
     popup.id = 'welcome-popup';
-    popup.style.cssText = 'position:absolute;bottom:10px;right:10px;width:260px;animation:popup-in 0.4s cubic-bezier(0.34,1.56,0.64,1);z-index:1200;';
+    // z-index 1050 sits under app windows (they start at 1101) so the note
+    // never covers something the visitor just opened.
+    popup.style.cssText = 'position:absolute;bottom:10px;right:10px;width:260px;animation:popup-in 0.4s cubic-bezier(0.34,1.56,0.64,1);z-index:1050;';
 
     const tb = el('div', 'xp-titlebar');
     const ico = el('div', 'xp-titlebar-icon'); ico.appendChild(makeXPIcon('knox', 16));
@@ -4233,11 +4263,13 @@ function showWelcomePopup() {
     popup.append(tb, body);
     desktop.appendChild(popup);
 
-    closeBtn.addEventListener('click', () => {
+    const dismissWelcome = () => {
+        if (!popup.isConnected) return;
         popup.style.transition = 'opacity 0.2s';
         popup.style.opacity = '0';
         setTimeout(() => popup.remove(), 220);
-    });
+    };
+    closeBtn.addEventListener('click', dismissWelcome);
 
     // After dots, show message
     setTimeout(() => {
@@ -4249,6 +4281,8 @@ function showWelcomePopup() {
         const hint = el('div'); hint.style.cssText = 'font-size:9px;color:#888;text-align:right;';
         hint.textContent = 'personal archive // session active';
         body.appendChild(hint);
+        // Fade out on its own after the visitor has had time to read it.
+        setTimeout(dismissWelcome, 30000);
     }, 2200);
 }
 
@@ -4841,7 +4875,7 @@ function bootDesktop() {
     _resetScreensaverTimer();
     if (!screensaverActivityAttached) {
         screensaverActivityAttached = true;
-        ['mousemove','keydown','click','contextmenu'].forEach(ev =>
+        ['mousemove','keydown','click','contextmenu','touchstart'].forEach(ev =>
             document.addEventListener(ev, _resetScreensaverTimer)
         );
     }

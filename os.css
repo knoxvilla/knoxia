@@ -1993,7 +1993,7 @@ body.knoxia-high-contrast #os-layer {
 /* ── Context Menu ─────────────────────────────── */
 .xp-context-menu {
     position: absolute;
-    z-index: 9900;
+    z-index: 12600; /* was 9900: menus now open above the Nibblo device (12400) */
     min-width: 180px;
     background: #fff;
     border: 1px solid #aca899;
